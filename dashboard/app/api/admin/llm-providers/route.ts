@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdmin, getUserId } from "@/lib/auth";
 import { getSupabaseClient } from "@/lib/supabase";
+import { applyCatalog, autoDisplayName, loadModelCatalog, PROVIDER_ENV, type CatalogRow } from "@/lib/llm-model-catalog";
 
 type Scope = "pipeline" | "ask_ai" | "recommendations";
 const SCOPES: Scope[] = ["pipeline", "ask_ai", "recommendations"];
@@ -77,6 +78,18 @@ const PROVIDER_SLOTS: Record<Scope, { key: string; display_name: string; env_var
   recommendations: ASK_AI_SLOTS,
 };
 
+/** A scope's built-in rows adjusted by the daily model catalog, like the waterfalls themselves. */
+function slotsFor(scope: Scope, rows: CatalogRow[]) {
+  const runsHere = scope !== "pipeline";
+  // The pipeline scope's Cerebras key is the worker's slug; both start with "cerebras".
+  return applyCatalog(PROVIDER_SLOTS[scope], (s) => s.key, rows, (row, key) => ({
+    key,
+    display_name: autoDisplayName(row),
+    env_var: PROVIDER_ENV[row.provider],
+    runs_here: runsHere,
+  }));
+}
+
 interface ConfigRow {
   scope: Scope;
   provider_key: string;
@@ -100,9 +113,10 @@ export async function GET() {
     (data ?? []).map((r) => [`${r.scope}:${r.provider_key}`, r as ConfigRow])
   );
 
+  const catalog = await loadModelCatalog();
   const result: Record<Scope, unknown[]> = { pipeline: [], ask_ai: [], recommendations: [] };
   for (const scope of SCOPES) {
-    const providers = PROVIDER_SLOTS[scope].map((slot, index) => {
+    const providers = slotsFor(scope, catalog).map((slot, index) => {
       const row = configByScopeAndKey.get(`${scope}:${slot.key}`);
       return {
         key: slot.key,
@@ -140,7 +154,7 @@ export async function PATCH(request: Request) {
   if (!scope || !SCOPES.includes(scope as Scope)) {
     return NextResponse.json({ error: "Unknown or missing scope" }, { status: 400 });
   }
-  const slots = PROVIDER_SLOTS[scope as Scope];
+  const slots = slotsFor(scope as Scope, await loadModelCatalog());
   if (!provider_key || !slots.some((s) => s.key === provider_key)) {
     return NextResponse.json({ error: "Unknown provider_key for this scope" }, { status: 400 });
   }

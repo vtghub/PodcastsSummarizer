@@ -251,6 +251,13 @@ class StorageProvider(ABC):
         """Set published_at on an episode (only if currently null). Returns rows updated. Default: no-op."""
         return 0
 
+    def get_llm_model_catalog(self) -> list[dict] | None:
+        """Rows of llm_model_catalog, or None when there is no catalog (default, local dev)."""
+        return None
+
+    def upsert_llm_model(self, row: dict) -> None:
+        """Insert or update one llm_model_catalog row. Default: no-op."""
+
     def get_llm_provider_config(self, scope: str = "pipeline") -> dict[str, dict]:
         """
         Returns {provider_key: {"enabled": bool, "priority": int}} overrides

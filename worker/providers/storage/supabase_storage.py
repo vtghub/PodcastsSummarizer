@@ -194,6 +194,30 @@ class SupabaseStorageProvider(StorageProvider):
                 )
                 return [r["title"] for r in cur.fetchall()]
 
+    def get_llm_model_catalog(self) -> list[dict] | None:
+        try:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT * FROM llm_model_catalog")
+                    return [dict(r) for r in cur.fetchall()]
+        except Exception as e:
+            # Table may not exist yet (migration 025 not applied) — the
+            # waterfall then just uses its curated ladder.
+            print(f"[LLMModelCatalog] unavailable ({e}) — using the built-in model list")
+            return None
+
+    def upsert_llm_model(self, row: dict) -> None:
+        cols = ("provider", "model_id", "status", "source", "consecutive_failures",
+                "last_checked_at", "last_ok_at", "last_error", "latency_ms")
+        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols[2:])
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"INSERT INTO llm_model_catalog ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
+                    f"ON CONFLICT (provider, model_id) DO UPDATE SET {updates}",
+                    tuple(row.get(c) for c in cols),
+                )
+
     def get_llm_provider_config(self, scope: str = "pipeline") -> dict[str, dict]:
         try:
             with self._conn() as conn:
