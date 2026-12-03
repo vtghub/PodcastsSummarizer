@@ -17,7 +17,8 @@ sequenceDiagram
     Note over PY,DB: LLM_PROVIDER=waterfall — resolve once at run start
     PY->>DB: get_llm_provider_config() WHERE scope='pipeline'
     DB-->>PY: enabled/priority overrides (or empty — code defaults from PROVIDER_SLOTS)
-    PY->>PY: build_enabled_slots(config) — filters to slots with env var present + enabled,<br/>sorted by priority; WaterfallLLM tracks per-provider "sticky dead" state for this run
+    PY->>DB: get_llm_model_catalog() — None if migration 025 not applied
+    PY->>PY: build_enabled_slots(config, catalog) — drop retired / append discovered models,<br/>filter to slots with env var present + enabled, sorted by priority; WaterfallLLM tracks per-provider "sticky dead" state for this run
     PY->>DB: get_sources(enabled=True, backoff_until<=NOW)
     DB-->>PY: sources (429/503-backoffed sources excluded)
     PY->>DB: get_episodes_for_retry(max_retries=3)
@@ -1550,3 +1551,35 @@ sequenceDiagram
 `episode_notes` is keyed on `episode_id`, not `insight_id` like every other engagement table (Bookmarks, Reactions, Comments) — episodes can exist with zero insight rows, and notes stay valid regardless. Ownership is enforced explicitly in every API route (`getUserId()` + `.eq("user_id", userId)`) since routes use the service-role Supabase client, which bypasses RLS; the RLS policies on `episode_notes` (migration 024) are defense-in-depth for any future direct client-side access, matching the same pattern used by every other engagement table.
 
 The `/notes` page (`app/notes/page.tsx` → `MyNotesList.tsx`) mirrors `/saved`'s auth guard (`getUserId()` → `redirect("/login?from=/notes")` if signed out) and server-side data-fetch pattern, but groups notes by episode (most-recently-updated note first) instead of listing individual rows — each group is collapsible and reuses the same `NoteRow` component for inline edit/delete, so autosave behavior is identical whether the note is edited from an insight card or from the notes page. The chevron and the title/domain area are separate click targets: the chevron toggles the note list open/closed, while the title/domain area navigates to `/insight/[id]` for that episode — `notes/page.tsx` resolves each episode's `insight_id` via a second query against `insights` (since `episode_notes` is keyed on `episode_id`, not every episode has a generated insight yet), and renders plain non-clickable text instead of a link when one doesn't exist.
+
+---
+
+## 33. Daily LLM Model Refresh
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub Actions (refresh_llm_models.yml)
+    participant JOB as worker/jobs/refresh_llm_models.py
+    participant API as Provider catalogs + chat APIs
+    participant DB as Supabase (llm_model_catalog)
+
+    GH->>JOB: daily 1:30 AM UTC or workflow_dispatch (dry_run)
+    JOB->>DB: get_llm_model_catalog()
+    alt table unavailable
+        JOB-->>GH: warning, exit 0 (built-in ladder stays in use)
+    end
+    loop each provider with an API key
+        JOB->>API: list models
+        alt listing fails or is empty
+            JOB->>JOB: leave this provider untouched
+        else listed
+            JOB->>API: probe each known model (60s hard timeout), then up to 4 new free candidates
+            JOB->>JOB: ok → active · gone x2 or bad output x3 → retired<br/>429/5xx/timeout/401/403 → no strike
+            JOB->>DB: upsert rows (skipped on dry run)
+        end
+    end
+    JOB-->>GH: job summary (added / retired / working); fails only if nothing anywhere answered
+```
+
+The next pipeline run, Ask AI question and `/admin/llm-providers` load all read the updated catalog.
+
