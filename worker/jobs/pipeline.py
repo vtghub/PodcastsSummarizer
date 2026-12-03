@@ -15,7 +15,7 @@ import threading
 import traceback
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from worker.core.interfaces import PodcastSource
@@ -576,9 +576,12 @@ def _send_per_user_digests(storage, date_str: str, force: bool = False, target_e
             return
         # Use the user's LOCAL date so that evening sends (e.g. 8 PM EST = midnight UTC)
         # look up insights for the correct day rather than the next UTC day.
-        insights = storage.get_insights_by_date_and_sources(user_local_date, source_ids)
+        weekly = user.digest_frequency == "weekly"
+        dates = _previous_week(user_local_date) if weekly else [user_local_date]
+        period = f"{dates[-1]} to {dates[0]}" if weekly else user_local_date
+        insights = [i for d in dates for i in storage.get_insights_by_date_and_sources(d, source_ids)]
         if not insights:
-            print(f"[Email] {user.email} — no insights for {user_local_date}, skipping")
+            print(f"[Email] {user.email} — no insights for {period}, skipping")
             return
         by_domain: dict[str, list] = defaultdict(list)
         for ins in insights:
@@ -587,9 +590,15 @@ def _send_per_user_digests(storage, date_str: str, force: bool = False, target_e
         if not by_domain:
             print(f"[Email] {user.email} — no insights match domain filter, skipping")
             return
-        ok = email.send_digest(user.email, user_local_date, dict(by_domain))
+        if weekly:
+            shown = [i for group in by_domain.values() for i in group]
+            ok = email.send_weekly_digest(
+                user.email, period, dict(by_domain), _insight_titles(storage, shown), _app_url())
+        else:
+            ok = email.send_digest(user.email, period, dict(by_domain))
         status = "sent" if ok else "failed"
-        print(f"[Email] {user.email} — {len(insights)} insight(s) for {user_local_date} — {status}")
+        count = sum(len(group) for group in by_domain.values())
+        print(f"[Email] {user.email} — {count} insight(s) for {period} — {status}")
 
     with ThreadPoolExecutor(max_workers=min(len(users), _EMAIL_WORKERS)) as ex:
         futures = {ex.submit(_send_one, u): u for u in users}
@@ -599,6 +608,36 @@ def _send_per_user_digests(storage, date_str: str, force: bool = False, target_e
             if exc:
                 print(f"[Email] {user.email} — error: {exc}")
                 traceback.print_exc()
+
+
+def _previous_week(today: str) -> list[str]:
+    """
+    The 7 complete days before `today` (YYYY-MM-DD), newest first. Today is
+    left for next week's email, so consecutive digests neither overlap nor skip.
+    """
+    end = datetime.strptime(today, "%Y-%m-%d")
+    return [(end - timedelta(days=n)).strftime("%Y-%m-%d") for n in range(1, 8)]
+
+
+def _insight_titles(storage, insights: list) -> dict[str, str]:
+    """Insight id -> "Podcast — Episode title", with whatever parts can be looked up."""
+    sources: dict[str, str] = {}
+    titles: dict[str, str] = {}
+    for ins in insights:
+        if ins.source_id not in sources:
+            source = storage.get_source(ins.source_id)
+            sources[ins.source_id] = source.name if source else ""
+        episode = None if ins.title_en else storage.get_episode(ins.episode_id)
+        episode_title = ins.title_en or (episode.title if episode else "")
+        titles[ins.id] = " — ".join(p for p in (sources[ins.source_id], episode_title) if p)
+    return titles
+
+
+def _app_url() -> str:
+    url = os.getenv("NEXT_APP_URL", "").rstrip("/")
+    if not url:
+        print("[Email] NEXT_APP_URL not set — weekly digest will have no links")
+    return url
 
 
 def _revalidate_dashboard_cache(date_str: str) -> None:

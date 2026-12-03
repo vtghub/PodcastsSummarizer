@@ -301,6 +301,53 @@ class TestEmailFanOut:
         # Both users attempted despite first failure
         assert email.send_digest.call_count == 2
 
+    def _run_weekly(self, monkeypatch, insights_for_date, **user_kw):
+        from worker.jobs import pipeline
+
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 7, 13, 12, 0, tzinfo=tz)  # a Monday
+
+        monkeypatch.setattr(pipeline, "datetime", Frozen)
+        monkeypatch.setenv("NEXT_APP_URL", "https://app.example/")
+        user = _make_user(digest_frequency="weekly", digest_day_of_week=0, **user_kw)
+        storage = self._make_storage([user], {user.user_id: ["src1"]}, {})
+        storage.get_insights_by_date_and_sources.side_effect = lambda d, s: insights_for_date.get(d, [])
+        storage.get_source.return_value = _make_source()
+        storage.get_episode.return_value = _make_episode()
+        email = MagicMock()
+        with patch("worker.jobs.pipeline.get_email_provider", return_value=email):
+            pipeline._send_per_user_digests(storage, "2026-07-13", force=True)
+        return storage, email
+
+    def test_weekly_user_gets_the_previous_seven_days(self, monkeypatch):
+        by_date = {d: [_make_insight(id=d, date=d)] for d in ("2026-07-05", "2026-07-06", "2026-07-12", "2026-07-13")}
+        storage, email = self._run_weekly(monkeypatch, by_date)
+        email.send_digest.assert_not_called()
+        _, period, by_domain, titles, app_url = email.send_weekly_digest.call_args.args
+        assert period == "2026-07-06 to 2026-07-12"
+        assert [i.id for i in by_domain["Technology & AI"]] == ["2026-07-12", "2026-07-06"]
+        assert set(titles) == {"2026-07-12", "2026-07-06"}
+        assert app_url == "https://app.example"
+        assert storage.get_insights_by_date_and_sources.call_count == 7
+
+    def test_weekly_user_with_a_quiet_week_gets_nothing(self, monkeypatch):
+        _, email = self._run_weekly(monkeypatch, {})
+        email.send_weekly_digest.assert_not_called()
+
+    def test_weekly_email_shows_teasers_and_links_not_full_cards(self):
+        from worker.providers.email.gmail_smtp import _render_week_summary_html, _render_week_summary_text
+        summary = "First sentence <b>here</b>. " + "Filler words go on and on. " * 20
+        ins = _make_insight(summary=summary, key_points=["SECRET POINT"])
+        args = ("2026-07-06 to 2026-07-12", {"Technology & AI": [ins]}, {"ins1": "Pod — Ep"}, "https://app.example")
+        for body in (_render_week_summary_html(*args), _render_week_summary_text(*args)):
+            assert "https://app.example/insight/ins1" in body
+            assert "Pod — Ep" in body
+            assert "SECRET POINT" not in body
+            assert body.count("Filler words") < 20
+        assert "<b>here</b>" not in _render_week_summary_html(*args)
+
     def test_fallback_to_single_digest_when_no_users(self):
         from worker.jobs.pipeline import _send_per_user_digests
         storage = MagicMock()

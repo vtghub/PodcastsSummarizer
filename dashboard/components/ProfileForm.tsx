@@ -237,7 +237,7 @@ export default function ProfileForm({
                     ))}
                   </div>
                   <p className="text-xs" style={{ color: "var(--txt-4)" }}>
-                    Your digest will include insights from the past 7 days.
+                    A short summary of each insight from the previous 7 days, with a link to the full version.
                   </p>
                 </div>
               )}
