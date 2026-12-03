@@ -289,32 +289,31 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant B as Browser
-    participant BTN as SendDigestButton.tsx
+    participant BTN as SendDigestButton.tsx (in each ProfileForm email card)
     participant API as /api/digest/send
+    participant PE as lib/profile-email.ts
     participant DB as Supabase
     participant MAIL as Gmail SMTP
 
-    B->>BTN: click "Send Digest Now"
-    BTN->>BTN: setState("sending")
-    BTN->>API: POST /api/digest/send
-    API->>DB: getUser() → user {id, email}
+    B->>BTN: click "Send Digest Now" (Email Digest) or "Send Now" (Weekly Recommendations)
+    BTN->>API: POST {type, frequency?, domains?, timezone?} — current, possibly unsaved, form values
     alt not signed in
         API-->>BTN: 401 Unauthorized
-        BTN->>BTN: setState("error")
     else signed in
-        API->>DB: getAvailableDates(user.id)
-        DB-->>API: ["2026-07-05", ...]
-        API->>DB: getInsightsByDate(date, user.id)
-        Note right of DB: JOIN user_subscriptions WHERE user_id = userId
-        DB-->>API: insights for subscribed sources
-        alt no insights
-            API-->>BTN: 404 "No insights found"
-            BTN->>BTN: setState("error")
-        else has insights
-            API->>MAIL: sendDigestEmail(user.email, date, byDomain)
-            MAIL-->>API: sent
-            API-->>BTN: 200 {ok, date, count}
-            BTN->>BTN: setState("sent") → auto-reset after 6s
+        API->>PE: buildProfileEmail(user.id, type, options, appUrl)
+        alt type = digest, daily
+            PE->>DB: latest date with insights for subscriptions
+        else type = digest, weekly
+            PE->>DB: insights for each of the previous 7 days (user timezone)
+        else type = recommendations
+            PE->>PE: computeWeeklyRecommendations() — LLM ranking + trending podcasts
+        end
+        alt nothing to send
+            API-->>BTN: 404 with reason
+        else has content
+            API->>MAIL: sendEmail(user.email, content)
+            API-->>BTN: 200 {ok, summary}
+            BTN->>BTN: show "Sent!" → auto-reset after 6s
         end
     end
 ```
@@ -625,20 +624,15 @@ sequenceDiagram
     participant B as Browser
     participant BTN as SendDigestButton.tsx
     participant API as /api/digest/preview
-    participant DB as Supabase
+    participant PE as lib/profile-email.ts
 
-    B->>BTN: click "Preview"
-    BTN->>B: window.open("/api/digest/preview", "_blank")
-    B->>API: GET /api/digest/preview
-    API->>DB: getUser() → user {id, email}
+    B->>BTN: click "Preview" in either email card
+    BTN->>API: GET ?type=digest&frequency=&domains=&timezone= or ?type=recommendations (new tab)
     alt not signed in
         API-->>B: 401 Unauthorized
     else signed in
-        API->>DB: getAvailableDates(user.id)
-        API->>DB: getInsightsByDate(date, user.id)
-        Note right of DB: same query as /api/digest/send; same HTML the email renders
-        API->>API: buildDigestHtml(date, byDomain)
-        API-->>B: 200 text/html — rendered email in browser tab
+        API->>PE: buildProfileEmail() — same builder as /api/digest/send
+        API-->>B: 200 text/html — the rendered email (404 with reason if empty)
     end
 ```
 
@@ -1279,6 +1273,7 @@ sequenceDiagram
     B->>PAGE: navigate to /recommendations (or click "For You")
     PAGE->>API: GET /api/recommendations
 
+    Note over API: computation lives in lib/recommendations.ts, also used by the Profile page's recommendations send/preview
     API->>DB: getUserId() from JWT cookie
     alt not signed in
         API-->>PAGE: 401
@@ -1296,7 +1291,7 @@ sequenceDiagram
             API->>WF: runWaterfall("recommendations", prompt)
             WF->>DB: SELECT provider_key, enabled, priority FROM llm_provider_config WHERE scope='recommendations'
             DB-->>WF: config (or empty — falls back to default order)
-            WF->>WF: filter to the 11 JS-callable providers with a key present, sorted by priority
+            WF->>WF: filter to the JS-callable providers with a key present, sorted by priority
             Note over WF: try each until one succeeds — same pattern as /api/ask
             WF-->>API: { text, model } or throws if all exhausted
 

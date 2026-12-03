@@ -83,7 +83,7 @@ graph TB
         ARSRC["/api/sources\nPOST: authed users\nPATCH/DELETE: admin only"]
         ARSUBS["/api/subscriptions\nauthed users"]
         ARPROF["/api/profile\nauthed users"]
-        ARDIG["/api/digest/send\nauthed users — on-demand email"]
+        ARDIG["/api/digest/send\nauthed users — send now:\ndigest (daily/weekly), recommendations\nor one episode"]
         ARDIGEPI["/api/digest/episodes\nRSS-aware episode list"]
         ARDIGPROC["/api/digest/process\ntriggers workflow_dispatch"]
         ARDIGSTAT["/api/digest/status\npoll for insights"]
@@ -102,7 +102,7 @@ graph TB
         ARADMINWORKFLOWS["/api/admin/workflows\nGET every GH Actions workflow + latest run\nPOST { action: dispatch|cancel }"]
         ARRECOMMEND["/api/recommendations\nGET — on-demand LLM ranking (scope=recommendations)\n+ trending unsubscribed podcasts, authed"]
         ARREV["/api/revalidate\nPOST — bust public insight cache"]
-        ARDIGPREV["/api/digest/preview\nGET — returns digest HTML\n(no email sent)"]
+        ARDIGPREV["/api/digest/preview\nGET ?type=digest|recommendations\nreturns email HTML (no email sent)"]
         ARDICT["/api/dictionary\nGET ?word= — direct retrieval,\nno LLM call; public, no auth"]
     end
 
@@ -206,6 +206,7 @@ graph TB
     APAGE --> VIEWS
     APAGE --> SUBS
     ARDIGPREV --> INSIGHTS
+    ARDIG -.->|recommendations type: LLM ranking| LLMCONFIG
     LLM -.->|POST after insights saved| ARREV
     ARREV -.->|revalidateTag insights| CACHE
 
@@ -237,7 +238,7 @@ graph TB
     ARRECOMMEND --> INSIGHTS
     ARRECOMMEND --> SOURCES
     ARRECOMMEND --> SUBS
-    ARRECOMMEND -.->|reads per request, scope=recommendations, same 11 JS-callable providers as ask_ai| LLMCONFIG
+    ARRECOMMEND -.->|reads per request, scope=recommendations, same JS-callable providers as ask_ai| LLMCONFIG
 
     ADMINTASK --> ARFAILEDEPS
     ARFAILEDEPS --> EPQUEUE
