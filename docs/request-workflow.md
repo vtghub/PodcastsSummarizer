@@ -279,7 +279,7 @@ sequenceDiagram
     API->>DB: UPDATE user_profiles SET ... WHERE user_id=?
     DB-->>API: ok
     API-->>FORM: 200 ok
-    FORM->>FORM: show green checkmark, router.refresh()
+    FORM->>FORM: save bar shows "Saved", Save disabled until the next change, router.refresh()
 ```
 
 ---
