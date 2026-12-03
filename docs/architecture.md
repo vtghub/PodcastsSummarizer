@@ -63,7 +63,7 @@ graph TB
         LAYOUT["layout.tsx (async)\ngetUser() + getDisplayName()"]
         DPAGE["dashboard/page.tsx\nPersonalized or public preview\n+ PDF/Excel/Word export button"]
         PPAGE["podcasts/page.tsx\nCatalog + subscribe toggles"]
-        PROF["profile/page.tsx\nDisplay name · digest prefs"]
+        PROF["profile/page.tsx\nDisplay name · digest + recommendations prefs\n· episode digest"]
         APAGE["analytics/page.tsx\nKPI cards · chart · top insights"]
         SPAGE["saved/page.tsx\nBookmarked insights list"]
         NPAGE["notes/page.tsx\nEpisode notes grouped by episode,\nmost-recently-active first"]
