@@ -33,34 +33,26 @@ export default async function ProfilePage() {
         <SignOutButton />
       </div>
 
-      {/* Two-column on md+, single column on mobile */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-
-        {/* Left — Account, Email Digest and Weekly Recommendations settings */}
-        <ProfileForm
-          initialDisplayName={profile?.display_name ?? ""}
-          initialDigestEnabled={profile?.digest_enabled ?? true}
-          initialWeeklyRecommendationsEnabled={(profile as { weekly_recommendations_enabled?: boolean })?.weekly_recommendations_enabled ?? true}
-          initialDigestHour={profile?.digest_hour ?? 19}
-          initialDigestDomains={(profile as { digest_domains?: string[] | null })?.digest_domains ?? null}
-          initialDigestFrequency={((profile as { digest_frequency?: string })?.digest_frequency ?? "daily") as "daily" | "weekly"}
-          initialDigestDayOfWeek={(profile as { digest_day_of_week?: number })?.digest_day_of_week ?? 0}
-          initialDigestTimezone={(profile as { digest_timezone?: string })?.digest_timezone ?? "America/New_York"}
-        />
-
-        {/* Right — Episode digest */}
-        <div className="space-y-5">
-          {/* Episode Digest */}
-          <div
+      <ProfileForm
+        initialDisplayName={profile?.display_name ?? ""}
+        initialDigestEnabled={profile?.digest_enabled ?? true}
+        initialWeeklyRecommendationsEnabled={(profile as { weekly_recommendations_enabled?: boolean })?.weekly_recommendations_enabled ?? true}
+        initialDigestHour={profile?.digest_hour ?? 19}
+        initialDigestDomains={(profile as { digest_domains?: string[] | null })?.digest_domains ?? null}
+        initialDigestFrequency={((profile as { digest_frequency?: string })?.digest_frequency ?? "daily") as "daily" | "weekly"}
+        initialDigestDayOfWeek={(profile as { digest_day_of_week?: number })?.digest_day_of_week ?? 0}
+        initialDigestTimezone={(profile as { digest_timezone?: string })?.digest_timezone ?? "America/New_York"}
+        episodeDigest={
+          <section
             className="rounded-2xl border overflow-hidden"
             style={{ background: "var(--bg-surface)", borderColor: "var(--bdr)", boxShadow: "var(--shadow-card)" }}
           >
             <div className="px-5 py-4 border-b" style={{ borderColor: "var(--bdr)", background: "var(--bg-elevated)" }}>
-              <h2 className="text-xs font-bold uppercase tracking-widest" style={{ color: "var(--txt-4)" }}>Episode Digest</h2>
+              <h2 className="text-sm font-semibold" style={{ color: "var(--txt-1)" }}>Episode Digest</h2>
+              <p className="text-xs mt-0.5" style={{ color: "var(--txt-4)" }}>Email yourself one specific episode.</p>
             </div>
             <div className="p-5 space-y-4">
               <p className="text-sm" style={{ color: "var(--txt-3)" }}>
-                Pick a specific podcast and episode to get a targeted digest email.
                 Episodes marked ✓ send instantly; unprocessed episodes (○) are queued for analysis first.
               </p>
               {subscribedSources.length === 0 ? (
@@ -72,10 +64,9 @@ export default async function ProfilePage() {
                 <EpisodeDigestPicker subscribedSources={subscribedSources} />
               )}
             </div>
-          </div>
-        </div>
-
-      </div>
+          </section>
+        }
+      />
     </div>
   );
 }
