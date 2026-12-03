@@ -74,7 +74,7 @@ sequenceDiagram
             PY->>LLM: extract_insights(episode, transcript)
             alt current provider quota exceeded or fails
                 PY->>PY: mark provider "sticky dead" for this run
-                PY->>LLM: retry with next enabled provider in priority order<br/>(Gemini 3.5 Flash → Groq GPT-OSS 120B → Groq Qwen3.8 → Cohere A+ → Mistral → Ministral → Gemini Flash-Lite → Groq GPT-OSS 20B → OpenRouter ×3 → Cerebras last)
+                PY->>LLM: retry with next enabled provider in priority order<br/>(Gemini 3.5 Flash → Groq GPT-OSS 120B → Groq Qwen3.8 → Cloudflare GPT-OSS → Cohere A+ → Mistral → Ministral → Gemini Flash-Lite → Groq GPT-OSS 20B → Cloudflare GLM → OpenRouter ×3 → Cerebras last)
             end
             alt success
                 LLM-->>PY: Insight (summary, key_points, quotes, actions, tags)
@@ -101,10 +101,10 @@ sequenceDiagram
             PY->>PY: skip — not their send day
         else daily or weekly on correct day
             PY->>DB: get_user_subscribed_source_ids(user_id)
-            PY->>DB: get_insights_by_date_and_sources(date, source_ids)
+            PY->>DB: get_insights_by_date_and_sources(date, source_ids) — weekly: previous 7 days
             PY->>PY: filter by user.digest_domains (null = all domains)
             alt has insights after domain filter
-                PY->>MAIL: send_digest(user.email, date, insights_by_domain)
+                PY->>MAIL: send_digest(...) or, for weekly users, send_weekly_digest(...)
             end
         end
     end
@@ -885,11 +885,11 @@ sequenceDiagram
                 PY->>PY: skip — not their send day
             else daily or weekly on correct day
                 PY->>DB: get_user_subscribed_source_ids(user_id)
-                PY->>DB: get_insights_by_date_and_sources(user_local_date, source_ids)
+                PY->>DB: get_insights_by_date_and_sources(date, source_ids) — daily: user_local_date,<br/>weekly: each of the 7 days before it
                 Note right of DB: uses user's LOCAL date, not UTC — avoids next-day mismatch for late-night sends
                 PY->>PY: filter by user.digest_domains (null = all domains)
                 alt has insights after domain filter
-                    PY->>MAIL: send_digest(user.email, user_local_date, insights_by_domain)
+                    PY->>MAIL: daily: send_digest(full cards)<br/>weekly: send_weekly_digest(excerpts + /insight/[id] links, NEXT_APP_URL)
                     MAIL-->>PY: sent
                 else no matching insights
                     PY->>PY: skip — nothing to send
@@ -1008,7 +1008,7 @@ sequenceDiagram
     participant DB as Supabase
     participant LLM1 as Gemini 3.5 Flash / Flash-Lite
     participant LLM2 as Groq (GPT-OSS 120B / Qwen3.8 27B / GPT-OSS 20B)
-    participant LLM3 as Cohere / Mistral / OpenRouter / Cerebras
+    participant LLM3 as Cloudflare / Cohere / Mistral / OpenRouter / Cerebras
 
     B->>PAGE: navigate to /ask ("My Podcasts" mode, default)
     PAGE->>PAGE: render chat UI with 4 static fallback questions immediately
@@ -1067,14 +1067,14 @@ sequenceDiagram
             DB-->>API: config rows (or empty — falls back to hardcoded default order)
             API->>API: filter to steps with an API key present, sort by config priority
 
-            Note over API,LLM1: 12-slot waterfall (admin-editable order) — try each until one succeeds
+            Note over API,LLM1: 14-slot waterfall (admin-editable order) — try each until one succeeds
             API->>LLM1: POST generateContent (Gemini 3.5 Flash)
             alt Gemini quota exceeded (429 / RESOURCE_EXHAUSTED)
                 API->>LLM2: POST /openai/v1/chat (Groq openai/gpt-oss-120b)
                 alt Groq GPT-OSS 120B quota exceeded
                     API->>LLM2: POST /openai/v1/chat (Groq qwen/qwen3.8-27b)
                     alt Groq Qwen3.8 quota exceeded
-                        API->>LLM3: POST Cohere / Mistral / Ministral / Gemini Flash-Lite / Groq GPT-OSS 20B /<br/>3× OpenRouter / Cerebras last (first key + enabled slot available, in priority order)
+                        API->>LLM3: POST Cloudflare / Cohere / Mistral / Ministral / Gemini Flash-Lite / Groq GPT-OSS 20B /<br/>3× OpenRouter / Cerebras last (first key + enabled slot available, in priority order)
                     end
                 end
             end
@@ -1210,7 +1210,7 @@ sequenceDiagram
     participant WORKER as Worker (next pipeline run)
     participant ASK as /api/ask (next question)
     participant TEST as /api/admin/llm-providers/test
-    participant LLMS as LLM providers (Gemini, Groq, Cohere, Mistral, OpenRouter, Cerebras)
+    participant LLMS as LLM providers (Gemini, Groq, Cloudflare, Cohere, Mistral, OpenRouter, Cerebras)
 
     B->>PAGE: navigate to /admin/llm-providers
     PAGE->>PAGE: isAdmin() — false? redirect /dashboard
@@ -1447,7 +1447,7 @@ sequenceDiagram
         ASK->>ASK: build prompt — episode title + (possibly truncated) transcript + question
         ASK->>WF: runWaterfall("ask_ai", prompt) — same waterfall as general-mode /api/ask
         WF->>DB: SELECT llm_provider_config WHERE scope='ask_ai' (enabled/priority)
-        WF->>WF: try the 12-slot ladder in order (Gemini 3.5 Flash → Groq GPT-OSS 120B → … → Cerebras last)
+        WF->>WF: try the 14-slot ladder in order (Gemini 3.5 Flash → Groq GPT-OSS 120B → … → Cerebras last)
         WF-->>ASK: { text, model }
         ASK-->>PAGE: { answer, model, episodeTitle, truncated }
         PAGE->>PAGE: append assistant bubble (no citations — grounded in one transcript, not FTS-retrieved insights)
