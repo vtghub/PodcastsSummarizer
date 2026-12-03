@@ -4,7 +4,6 @@ import { getSupabaseClient } from "@/lib/supabase";
 import { getUserSubscriptions, getPublicSourcesAsync } from "@/lib/db";
 import ProfileForm from "@/components/ProfileForm";
 import SignOutButton from "@/components/SignOutButton";
-import SendDigestButton from "@/components/SendDigestButton";
 import EpisodeDigestPicker from "@/components/EpisodeDigestPicker";
 
 export default async function ProfilePage() {
@@ -37,7 +36,7 @@ export default async function ProfilePage() {
       {/* Two-column on md+, single column on mobile */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
 
-        {/* Left — Account + Daily Digest settings */}
+        {/* Left — Account, Email Digest and Weekly Recommendations settings */}
         <ProfileForm
           initialDisplayName={profile?.display_name ?? ""}
           initialDigestEnabled={profile?.digest_enabled ?? true}
@@ -49,24 +48,8 @@ export default async function ProfilePage() {
           initialDigestTimezone={(profile as { digest_timezone?: string })?.digest_timezone ?? "America/New_York"}
         />
 
-        {/* Right — Digest actions */}
+        {/* Right — Episode digest */}
         <div className="space-y-5">
-          {/* Email Digest */}
-          <div
-            className="rounded-2xl border overflow-hidden"
-            style={{ background: "var(--bg-surface)", borderColor: "var(--bdr)", boxShadow: "var(--shadow-card)" }}
-          >
-            <div className="px-5 py-4 border-b" style={{ borderColor: "var(--bdr)", background: "var(--bg-elevated)" }}>
-              <h2 className="text-xs font-bold uppercase tracking-widest" style={{ color: "var(--txt-4)" }}>Email Digest</h2>
-            </div>
-            <div className="p-5 space-y-4">
-              <p className="text-sm" style={{ color: "var(--txt-3)" }}>
-                Send your personalized digest right now based on your current subscriptions.
-              </p>
-              <SendDigestButton />
-            </div>
-          </div>
-
           {/* Episode Digest */}
           <div
             className="rounded-2xl border overflow-hidden"

@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { getUser } from "@/lib/auth";
-import { getAvailableDates, getInsightsByDate, getInsightsByEpisode } from "@/lib/db";
-import { sendDigestEmail } from "@/lib/email";
+import { getInsightsByEpisode } from "@/lib/db";
+import { sendDigestEmail, sendEmail } from "@/lib/email";
+import { appUrlFor, buildProfileEmail } from "@/lib/profile-email";
 
 export async function POST(req: NextRequest) {
   try {
@@ -27,24 +28,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, date, count: insights.length });
     }
 
-    // ── Full digest (most recent date for user's subscriptions) ───────────────
-    const dates = await getAvailableDates(user.id);
-    if (dates.length === 0)
-      return NextResponse.json({ error: "No insights available" }, { status: 404 });
+    // ── Profile page "Send now": email digest or weekly recommendations ───────
+    const email = await buildProfileEmail(
+      user.id,
+      body?.type === "recommendations" ? "recommendations" : "digest",
+      { frequency: body?.frequency, domains: body?.domains, timezone: body?.timezone },
+      appUrlFor(req),
+    );
+    if (!email.ok) return NextResponse.json({ error: email.error }, { status: 404 });
 
-    const date = dates[0];
-    const insights = await getInsightsByDate(date, user.id);
-    if (insights.length === 0)
-      return NextResponse.json(
-        { error: "No insights found for your subscribed podcasts" }, { status: 404 }
-      );
-
-    const byDomain: Record<string, typeof insights> = {};
-    for (const ins of insights) (byDomain[ins.domain] ??= []).push(ins);
-
-    await sendDigestEmail(user.email!, date, byDomain);
+    await sendEmail(user.email!, email.content);
     revalidatePath("/dashboard");
-    return NextResponse.json({ ok: true, date, count: insights.length });
+    return NextResponse.json({ ok: true, summary: email.summary });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";
     console.error("[digest/send]", err);

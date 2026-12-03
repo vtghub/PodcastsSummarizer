@@ -3,7 +3,14 @@
 import { useState } from "react";
 import { Send, Loader2, CheckCircle, AlertCircle, Eye } from "lucide-react";
 
-export default function SendDigestButton() {
+interface Props {
+  type: "digest" | "recommendations";
+  /** Current (possibly unsaved) digest settings, so the buttons match the form. */
+  options?: { frequency: string; domains: string; timezone: string };
+  sendLabel: string;
+}
+
+export default function SendDigestButton({ type, options, sendLabel }: Props) {
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [message, setMessage] = useState("");
 
@@ -11,14 +18,18 @@ export default function SendDigestButton() {
     setState("sending");
     setMessage("");
     try {
-      const res = await fetch("/api/digest/send", { method: "POST" });
+      const res = await fetch("/api/digest/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type, ...options }),
+      });
       const data = await res.json();
       if (!res.ok) {
         setState("error");
-        setMessage(data.error ?? "Failed to send digest");
+        setMessage(data.error ?? "Failed to send email");
       } else {
         setState("sent");
-        setMessage(`Digest sent — ${data.count} insight${data.count !== 1 ? "s" : ""} from ${data.date}`);
+        setMessage(`Sent — ${data.summary}`);
         setTimeout(() => setState("idle"), 6000);
       }
     } catch {
@@ -31,9 +42,10 @@ export default function SendDigestButton() {
     <div className="space-y-2">
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={handleSend}
           disabled={state === "sending" || state === "sent"}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors border disabled:opacity-60"
+          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors border disabled:opacity-60"
           style={{
             background:  state === "sent" ? "var(--bg-elevated)" : "var(--acc)",
             borderColor: state === "sent" ? "var(--bdr)" : "var(--acc)",
@@ -43,11 +55,11 @@ export default function SendDigestButton() {
           {state === "sending" && <Loader2 className="w-4 h-4 animate-spin" />}
           {state === "sent"    && <CheckCircle className="w-4 h-4" style={{ color: "#34D399" }} />}
           {(state === "idle" || state === "error") && <Send className="w-4 h-4" />}
-          {state === "sending" ? "Sending…" : state === "sent" ? "Digest sent!" : "Send Digest Now"}
+          {state === "sending" ? "Sending…" : state === "sent" ? "Sent!" : sendLabel}
         </button>
 
         <a
-          href="/api/digest/preview"
+          href={`/api/digest/preview?${new URLSearchParams({ type, ...options })}`}
           target="_blank"
           rel="noopener noreferrer"
           className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium border transition-colors"

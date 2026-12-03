@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Check } from "lucide-react";
 import { DOMAINS, getDomainColor } from "@/lib/domain-colors";
+import SendDigestButton from "@/components/SendDigestButton";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
@@ -327,6 +328,19 @@ export default function ProfileForm({
               </div>
             </div>
           )}
+
+          <div className="space-y-2 pt-4 border-t" style={{ borderColor: "var(--bdr)" }}>
+            <p className="text-xs" style={{ color: "var(--txt-4)" }}>
+              {digestFrequency === "weekly"
+                ? "Send or preview your weekly digest: the previous 7 days."
+                : "Send or preview your daily digest: the latest day with new insights."}
+            </p>
+            <SendDigestButton
+              type="digest"
+              sendLabel="Send Digest Now"
+              options={{ frequency: digestFrequency, domains: digestDomains?.join(",") ?? "all", timezone: digestTimezone }}
+            />
+          </div>
         </div>
       </div>
 
@@ -338,7 +352,7 @@ export default function ProfileForm({
         <div className="px-5 py-4 border-b" style={{ borderColor: "var(--bdr)", background: "var(--bg-elevated)" }}>
           <h2 className="text-xs font-bold uppercase tracking-widest" style={{ color: "var(--txt-4)" }}>Weekly Recommendations</h2>
         </div>
-        <div className="p-5">
+        <div className="p-5 space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm font-medium" style={{ color: "var(--txt-1)" }}>Weekly recommendations email</p>
@@ -358,6 +372,9 @@ export default function ProfileForm({
                 style={{ left: weeklyRecommendationsEnabled ? "calc(100% - 1.25rem)" : "0.25rem" }}
               />
             </button>
+          </div>
+          <div className="pt-4 border-t" style={{ borderColor: "var(--bdr)" }}>
+            <SendDigestButton type="recommendations" sendLabel="Send Now" />
           </div>
         </div>
       </div>
