@@ -401,6 +401,21 @@ class EmailProvider(ABC):
     def send_digest(self, to: str, date: str, insights_by_domain: dict[str, list[Insight]]) -> bool:
         ...
 
+    def send_weekly_digest(
+        self,
+        to: str,
+        period: str,
+        insights_by_domain: dict[str, list[Insight]],
+        titles: dict[str, str],
+        app_url: str,
+    ) -> bool:
+        """
+        Send the weekly-frequency digest: a short summary per insight, each
+        linking to its full page. `titles` maps insight id to a heading;
+        `app_url` may be empty (no links). Default: the full daily layout.
+        """
+        return self.send_digest(to, period, insights_by_domain)
+
     def send_weekly_recommendations(
         self,
         to: str,

@@ -39,6 +39,7 @@ export default async function InsightDetailPage({ params }: Props) {
         insight={insight}
         domainColor={domainColor}
         isAuthed={!!userId}
+        defaultExpanded
       />
     </div>
   );
