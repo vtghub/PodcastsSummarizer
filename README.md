@@ -141,8 +141,8 @@ PodcastsSummarizer/
 │   │       ├── sources/             # CRUD for podcast catalog (admin only)
 │   │       ├── subscriptions/       # GET/POST user subscriptions
 │   │       ├── subscriptions/[id]/  # DELETE subscription
-│   │       ├── digest/send/         # POST — send personalized or episode-specific digest (authed)
-│   │       ├── digest/preview/      # GET — returns exact digest HTML in browser (no email sent)
+│   │       ├── digest/send/         # POST — send now (authed): { type: 'digest'|'recommendations', frequency?, domains?, timezone? } or { episodeId }
+│   │       ├── digest/preview/      # GET ?type=&frequency=&domains=&timezone= — the same email as HTML in the browser (no email sent)
 │   │       ├── digest/episodes/     # GET — RSS-aware episode list with processed flag
 │   │       ├── digest/process/      # POST — trigger workflow_dispatch for unprocessed episode
 │   │       ├── digest/status/       # GET — poll DB for insights on a specific episode
@@ -191,7 +191,7 @@ PodcastsSummarizer/
 │   │   ├── TaskStatusManager.tsx    # Client component for /admin/task-status — insight backfill job progress bar, succeeded/failed/remaining counts, recent failures list, "Run batch now" button; Realtime-updated (no polling)
 │   │   ├── AskChat.tsx              # Client component for /ask — two modes: "My Podcasts" (FTS-based chat, personalized suggested questions) and "Ask About an Episode" (podcast→episode picker, chats against that episode's saved transcript directly via /api/ask/episode); reads ?episode=<id> on mount for deep links from InsightCard / EpisodeDigestPicker
 │   │   ├── LocalDateGuard.tsx       # Client component — corrects dashboard date when browser timezone differs from server UTC (runs once on mount; no-op if dates match)
-│   │   ├── SendDigestButton.tsx     # On-demand digest send + Preview button (opens /api/digest/preview in new tab)
+│   │   ├── SendDigestButton.tsx     # Send-now + Preview button pair, used in both the Email Digest and Weekly Recommendations cards of ProfileForm
 │   │   ├── EpisodeDigestPicker.tsx  # Pick podcast + episode → send or queue targeted digest, or "Ask AI about this episode" (deep-links to /ask?episode=<id>)
 │   │   ├── SignOutButton.tsx        # POST /api/auth/logout → redirect
 │   │   └── DateNav.tsx              # Calendar date picker — popover (desktop) / compact centred modal (mobile); available-date highlights; prefetches all dates
@@ -203,7 +203,9 @@ PodcastsSummarizer/
 │   │   ├── analytics.ts             # getAnalytics(userId) — aggregates totals, insights-per-day, domain stats, top insights from subscribed sources
 │   │   ├── db.ts                    # Supabase / SQLite queries; unstable_cache for public views
 │   │   ├── domain-colors.ts         # Canonical DOMAINS order + per-domain Tailwind colour tokens (shared by Dashboard and My Podcasts)
-│   │   ├── email.ts                 # nodemailer Gmail SMTP sender — HTML + plain text digest renderer
+│   │   ├── email.ts                 # nodemailer Gmail SMTP sender + renderers: daily digest, weekly summary digest and weekly recommendations (the last two mirror worker/providers/email/gmail_smtp.py — change both)
+│   │   ├── profile-email.ts         # Builds the content behind the Profile page's send/preview buttons (daily vs previous-7-days window, domain filter)
+│   │   ├── recommendations.ts       # computeWeeklyRecommendations() — shared by /api/recommendations and the Profile buttons
 │   │   ├── supabase.ts              # Service-role Supabase client (server-only)
 │   │   ├── supabase-browser.ts      # Anon-key Supabase client singleton (browser — Realtime)
 │   │   ├── llm-model-catalog.ts     # Mirrors the worker's apply_catalog()/auto_slot_key() over llm_model_catalog — used by the TS waterfall and the admin LLM page
@@ -392,7 +394,7 @@ npm run dev      # http://localhost:3000
 | **My Podcasts** | Catalog visible to all visitors (public read-only); subscribe/unsubscribe requires sign-in; grouped by domain tabs (same canonical order as the Dashboard — Technology & AI, Business & Startups, etc.); **catalog-wide search box filters podcasts across all domains at once** (replaces the domain tabs with grouped, matched results while a query is active); domain strip is a horizontally-scrollable single row on mobile (swipe to reveal all domains); subscribed cards show an accent-coloured border + soft ring shadow, unsubscribed cards are borderless; admin controls for catalog management (add, delete, enable/disable, reclassify domain); domain reclassification uses an optimistic inline select — card moves to the new domain tab immediately and **reverts with a toast notification on API failure**; "Add Podcast" dialog has its own iTunes-powered search-as-you-type dropdown for finding a feed to add |
 | **Search** | Full-text search across all insight summaries, key points, quotes, and action items; triggered via Search button in the navbar or `Cmd/Ctrl+K`; opens a fixed overlay with a debounced input (300ms), domain-colour-badged results, episode title and date, and click-to-navigate deep links that land on the exact insight card; **filter bar** below the input: domain chips (abbreviated labels, accent-coloured when active, toggle off on second click) + `from` / `to` date pickers; Clear button appears when any filter is active; all filters reset on overlay close; re-search fires on any filter change |
 | **Onboarding Wizard** | New signed-in users are automatically redirected to `/onboarding` where they pick interest domains (Technology & AI, Business, etc.), browse catalog podcasts and iTunes suggestions for those domains, and subscribe before reaching the dashboard; `WelcomeOnboarding` card shown as fallback if user reaches dashboard with 0 subscriptions |
-| **Profile** | Responsive 2-column layout (laptop) / single-column (mobile); display name, digest toggle, **Daily / Weekly frequency toggle** (Weekly mode reveals a Mon–Sun day-of-week picker), digest hour, **per-domain email filter** — horizontally-scrollable chip row (mobile + desktop) with a visible themed scrollbar plus a wheel handler that converts vertical mouse-wheel scroll into horizontal (desktop mice have no native way to scroll a horizontal-only row); solid orange **"All" chip** with ✓ when all domains included, color-coded domain chips when active, strikethrough + gray when excluded; "N of M included" counter top-right; "Send Digest Now" + **"Preview" button** (opens the exact email HTML in a new tab before sending); Episode Digest picker |
+| **Profile** | Responsive 2-column layout (laptop) / single-column (mobile); display name, digest toggle, **Daily / Weekly frequency toggle** (Weekly mode reveals a Mon–Sun day-of-week picker), digest hour, **per-domain email filter** — horizontally-scrollable chip row (mobile + desktop) with a visible themed scrollbar plus a wheel handler that converts vertical mouse-wheel scroll into horizontal (desktop mice have no native way to scroll a horizontal-only row); solid orange **"All" chip** with ✓ when all domains included, color-coded domain chips when active, strikethrough + gray when excluded; "N of M included" counter top-right; **send-now and Preview buttons in both email cards** — Email Digest (follows the frequency, domains and timezone shown on the form, saved or not: daily = latest day with insights, weekly = previous 7 days as excerpts with links) and Weekly Recommendations (the roundup email, ranked live); Preview opens the email in a new tab; Episode Digest picker |
 | **Realtime Dashboard** | `DomainInsightView` subscribes to Supabase Realtime `postgres_changes` INSERT on `insights`; when a new insight lands for the currently viewed date, the page auto-refreshes via `router.refresh()` — new cards appear without a manual reload |
 | **Episode Digest** | Pick a subscribed podcast (searchable combobox — type to filter the subscribed list; panel is portal'd to `document.body` and positioned in viewport coordinates so it isn't clipped by the card's `overflow-hidden`) + episode → instant email (✓) or fire-and-forget async processing (○, triggers GitHub Actions); clicking "Process & Send Digest" on an unprocessed episode queues the pipeline **and automatically sends the digest email when processing completes** — no second click needed; button shows "Processing — will send when ready…" during the wait; queued episodes show ⏳ in the dropdown; queued state persisted in localStorage (20-min TTL); when pipeline completes the ⏳ flips to ✓ live via Supabase Realtime (no page refresh); if pipeline fails, the `episode_queue` table receives a `failed` status row — Realtime pushes it to the browser instantly, resetting the episode to ○ with an error message (no polling) |
 | **Engagement** | Per-card: view count (auto-tracked, deduped per signed-in user), **Mark as Unread** (`EyeOff` icon — appears when a card is already read; deletes the caller's `insight_views` row so the card returns to full opacity and view count decrements; rolls back on error), like/dislike with optimistic UI and toggle-off, **copy-to-clipboard** button (writes both `text/html` and `text/plain` via `ClipboardItem` — pasting into Notion/Docs/email produces rich formatting with headings, bullets, and blockquotes; pasting into plain text gives clean ASCII; falls back to `writeText` on older browsers; icon swaps to ✓ for 2 s on success), share dropdown (Twitter/X, LinkedIn, Facebook, WhatsApp, Reddit, Telegram, Gmail, Copy link — share URL is a deep link encoding date + domain tab + card anchor so recipients land directly on the shared insight), collapsible comments panel with per-comment like/dislike and delete-own-comment; reactions and comments require sign-in; views tracked for all visitors |
@@ -445,11 +447,11 @@ npm test            # single run (CI)
 npm run test:watch  # watch mode (development)
 ```
 
-64 tests across 8 files covering all layers:
+83 tests across 12 files covering all layers:
 
 | Layer | Files | What's tested |
 |---|---|---|
-| **lib** | `domain-colors` | DOMAINS order, `getDomainColor` key mapping, fallback |
+| **lib** | `domain-colors`, `llm-model-catalog`, `llm-waterfall-probe`, `profile-email` | DOMAINS order and colour mapping, model catalog merge, provider probing, Profile send/preview content |
 | **API routes** | `engagement`, `react`, `comments` | Auth gating, count tallying, reaction toggle, dedup guard, validation, CRUD |
 | **Components** | `DomainInsightView`, `InsightCard` | Domain tab default, `?domain=` deep-link, tab switching, rendering, copy button, engagement state |
 | **Contexts** | `ThemeContext`, `TTSContext` | CSS variable application, localStorage persist/restore, toggle behaviour |
