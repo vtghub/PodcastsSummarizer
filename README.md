@@ -62,7 +62,8 @@ PodcastsSummarizer/
 │   │   │   ├── chunking.py          # Shared chunked map-reduce extraction for long transcripts (split → per-chunk summarize → synthesize); logs each call's chunk/phase/provider/status to extraction_chunk_log (best-effort, migration 021)
 │   │   │   ├── text_utils.py        # parse_json_response() — lenient fence/prose-stripping JSON parser shared by all providers
 │   │   │   ├── waterfall.py         # WaterfallLLM — chains ordered (name, generate_fn) steps; sticky dead-provider tracking (skips a failed provider for the rest of the run instead of retrying it every chunk)
-│   │   │   ├── provider_registry.py # PROVIDER_SLOTS (code-defined adapters that exist) + build_enabled_slots(config) — resolves against admin-configured enabled/priority
+│   │   │   ├── provider_registry.py # PROVIDER_SLOTS (curated ladder) + build_enabled_slots(config, catalog) — applies the model catalog (retired out, discovered in), then admin-configured enabled/priority
+│   │   │   ├── model_catalog.py     # Provider catalog listings, free-model candidate filters, error classification and add/retire rules used by the daily model refresh
 │   │   │   └── waterfall_llm.py     # WaterfallLLMProvider — builds the pipeline's waterfall from provider_registry + Supabase-stored admin config (scope='pipeline')
 │   │   ├── storage/
 │   │   │   ├── sqlite_storage.py    # Local SQLite (dev, single-user)
@@ -76,10 +77,11 @@ PodcastsSummarizer/
 │       ├── backfill_platform_links.py  # One-time job: discover platform URLs for all existing sources
 │       ├── backfill_published_at.py    # One-time job: backfill episode published dates from RSS feeds
 │       ├── backfill_insights.py        # Resumable job: re-runs every existing insight through the current LLM waterfall (scope='pipeline'), reusing its saved transcript; one bounded batch per invocation, progress tracked in backfill_jobs (migration 020)
+│       ├── refresh_llm_models.py       # Daily job: probes every ladder model with a real request, retires withdrawn ones, adds working free ones (llm_model_catalog); --dry-run
 │       ├── retry_failed_episodes.py    # Dedicated recovery job: re-attempts episode_queue rows with status='failed' using a fresh waterfall instance (reuses pipeline.py's _process_episode, so it gets the transcript-cache skip + exhaustion short-circuit too); bounded batch per invocation via --limit
 │       └── seed_dictionary.py          # One-time (idempotent) job: loads Princeton WordNet (~130k word-sense entries) into dictionary_entries via NLTK — powers the insight card word-lookup feature
 │   └── tests/
-│       └── test_pipeline.py         # Pytest suite (100 tests) — SQLite storage, fan-out logic, email providers, pipeline resilience, _process_episode (exhaustion short-circuit + transcript-cache reuse + episode-variant skip), chunked extraction (incl. per-chunk logging), waterfall (incl. sticky dead-provider fallback + all_dead), LLM-backed ranking, insight backfill job, retry-failed-episodes job, provider registry (ladder guards: unique keys, Cerebras last, Together excluded, OpenRouter free-only, multi-model slots bind distinct models), Cohere thinking-block parsing, live Cerebras model discovery, episode-title-variant heuristics
+│       └── test_pipeline.py         # Pytest suite (128 tests) — SQLite storage, fan-out logic, email providers, pipeline resilience, _process_episode (exhaustion short-circuit + transcript-cache reuse + episode-variant skip), chunked extraction (incl. per-chunk logging), waterfall (incl. sticky dead-provider fallback + all_dead), LLM-backed ranking, insight backfill job, retry-failed-episodes job, provider registry (ladder guards: unique keys, Cerebras last, Together excluded, OpenRouter free-only, multi-model slots bind distinct models), Cohere thinking-block parsing, live Cerebras model discovery, episode-title-variant heuristics, systemic-vs-partial run failure, model catalog add/retire rules
 │
 ├── supabase/
 │   └── migrations/
@@ -107,7 +109,8 @@ PodcastsSummarizer/
 │       ├── 021_extraction_chunk_log.sql # extraction_chunk_log table — per-chunk LLM call detail (which model, status, error) written by chunked_extract(), admin-only RLS
 │       ├── 022_dictionary_entries.sql # dictionary_entries table — English word lookup (seeded from WordNet, worker/jobs/seed_dictionary.py); public-readable RLS
 │       ├── 023_weekly_recommendations_toggle.sql # weekly_recommendations_enabled BOOLEAN (default TRUE) on user_profiles — admin-controlled, independent of digest_enabled
-│       └── 024_episode_notes.sql    # episode_notes table (keyed on episode_id, not insight_id) with RLS (per-user SELECT/INSERT/UPDATE/DELETE) — private multi-note-per-episode annotations
+│       ├── 024_episode_notes.sql    # episode_notes table (keyed on episode_id, not insight_id) with RLS (per-user SELECT/INSERT/UPDATE/DELETE) — private multi-note-per-episode annotations
+│       └── 025_llm_model_catalog.sql  # llm_model_catalog (provider, model_id, status, source, failure/health columns) — service-role only
 │
 ├── dashboard/                       # Next.js 15 web dashboard
 │   ├── app/
@@ -202,6 +205,7 @@ PodcastsSummarizer/
 │   │   ├── email.ts                 # nodemailer Gmail SMTP sender — HTML + plain text digest renderer
 │   │   ├── supabase.ts              # Service-role Supabase client (server-only)
 │   │   ├── supabase-browser.ts      # Anon-key Supabase client singleton (browser — Realtime)
+│   │   ├── llm-model-catalog.ts     # Mirrors the worker's apply_catalog()/auto_slot_key() over llm_model_catalog — used by the TS waterfall and the admin LLM page
 │   │   └── llm-waterfall.ts         # Shared JS-callable waterfall (Gemini 3.5 Flash/Flash-Lite, Groq GPT-OSS 120B/20B + Qwen3.8 27B, Cohere Command A+, Mistral Small + Ministral 14B, 3 OpenRouter free slots, Cerebras (trial credit, last)) + runWaterfall(scope, prompt) reading llm_provider_config — used by both /api/ask and /api/recommendations; 2048-token output cap so reasoning models (Gemini 3.x, GPT-OSS, Nemotron) aren't truncated mid-thought; `buildLadder()` is shared by `runWaterfall()` and `probeLadder()` (admin "Test providers")
 │   └── middleware.ts                # Supabase SSR session refresh; guards /api routes (401 if no user); token-bucket rate limiting (20 req/min) on comment/reaction mutations
 │
@@ -216,6 +220,7 @@ PodcastsSummarizer/
 │   ├── backfill_platform_links.yml  # Manual workflow_dispatch — backfills platform URLs; optional source_id input
 │   ├── backfill_published_at.yml    # Manual workflow_dispatch — backfills episode published dates; optional source_id input
 │   ├── backfill_insights.yml        # Cron daily 3:30 AM UTC + workflow_dispatch — re-runs one batch of existing insights through the LLM waterfall; optional batch_size input; resumable across runs/days
+│   ├── refresh_llm_models.yml       # Cron daily 1:30 AM UTC — retire withdrawn LLM models / add new free ones; workflow_dispatch input dry_run
 │   ├── retry_failed_episodes.yml    # Cron 4×/day (3, 9, 15, 21 UTC), offset from daily_pipeline — dedicated recovery pass for episodes that failed ingestion, with a fresh waterfall instance each run; optional limit input
 │   └── seed_dictionary.yml          # Manual workflow_dispatch — one-time (idempotent) load of WordNet into dictionary_entries
 │
@@ -406,7 +411,7 @@ npm run dev      # http://localhost:3000
 
 ## CI/CD & Deployment
 
-- **Pipeline** (`daily_pipeline.yml`): runs **every 4 hours** (0:00, 4:00, 8:00, 12:00, 16:00, 20:00 UTC) — ingestion only (`send_email=False`); uses the full LLM waterfall (`LLM_PROVIDER=waterfall`), not a single provider, so a chunk failure falls through to the next of 8+ configured providers instead of failing the whole episode.
+- **Pipeline** (`daily_pipeline.yml`): runs **every 4 hours** (0:00, 4:00, 8:00, 12:00, 16:00, 20:00 UTC) — ingestion only (`send_email=False`); uses the full LLM waterfall (`LLM_PROVIDER=waterfall`), not a single provider, so a chunk failure falls through to the next of 8+ configured providers instead of failing the whole episode. The run is marked **failed only on systemic breakage** (every feed failing, every LLM provider exhausted with nothing produced, or 3+ episode failures with nothing produced); isolated episode errors become warning annotations and stay queued for retry. Both ingestion workflows run `apt-get update` before installing ffmpeg — without it a stale runner package index took ingestion down for a week in Nov 2026.
   - `since_days` input: look-back window (default: 1)
   - `force_email` input: send digest from existing DB insights even if no new episodes (for testing)
   - `episode_audio_url` + `source_id` + `target_email` inputs: single-episode on-demand mode (triggered by `/api/digest/process`)
@@ -420,6 +425,7 @@ npm run dev      # http://localhost:3000
 - **Backfill published dates**: `backfill_published_at.yml` — manual `workflow_dispatch`; optional `source_id` input to run per-source and stay within the 30-minute job timeout (leave blank to process all sources).
 - **Backfill insights**: `backfill_insights.yml` — cron **daily at 3:30 AM UTC** + manual `workflow_dispatch`; `batch_size` input (default 30) controls how many insights are re-extracted per run. Resumable via a `(created_at, id)` cursor stored on the job row (`backfill_jobs`) — a full backfill is expected to span many runs/days.
 - **Retry failed episodes**: `retry_failed_episodes.yml` — cron **4×/day (3, 9, 15, 21 UTC)**, fully offset from `daily_pipeline.yml`'s `0,4,8,12,16,20` cadence (no shared hours — an earlier `2,8,14,20` schedule looked offset but actually collided at 8:00/20:00, letting both workflows run concurrently and each save a duplicate insight for the same episode before `get_episodes_for_retry()`'s atomic claim was added), + manual `workflow_dispatch`; `limit` input (default 20) bounds how many failed episodes it attempts per run. Builds a fresh waterfall instance each run (fresh per-provider quota state) so episodes that failed when every provider was exhausted get a real second chance once quota's likely recovered, rather than waiting on the next ingestion run's luck. Stops early if every provider is exhausted again this run too. Progress visible on `/admin/task-status`'s **Failed Episodes** section; a "Retry now" button there triggers an extra run outside the schedule.
+- **Refresh LLM models**: `refresh_llm_models.yml` — daily **1:30 AM UTC** + `workflow_dispatch` (`dry_run`). Lists each provider's catalog and sends a real extraction-style request: a model gone on 2 consecutive checks is retired (3 for unusable replies), retired ones are rechecked weekly, and new free models that answer correctly are added (max 3 per provider, 7B+, under 30s). 429/5xx/timeouts and 401/403 never retire anything; an unlistable provider is left untouched; OpenRouter candidates must be $0 and `:free`. Requires migration 025 — without it the job only warns and the built-in ladder is used. Providers other than OpenRouter expose no price, so keep those keys on free tiers (no billing).
 - **Dashboard**: Vercel auto-deploys on every push to `main`.
 - **Branching**: `main` ← `develop` ← `feature/*`. PRs merged via GitHub; develop promoted to main after each feature.
 

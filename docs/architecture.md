@@ -7,6 +7,7 @@ graph TB
         HCRON["🕐 hourly_digest.yml\nCron: every hour\nper-user digest fan-out\n+ workflow_dispatch\n(date, force, target_email)"]
         WCRON["📅 weekly_recommendations.yml\nCron: Sundays 10 AM UTC\nweekly recommendations email"]
         BCRON["♻️ backfill_insights.yml\nCron: daily 3:30 AM UTC\n+ workflow_dispatch (batch_size)\nresumable, spans many runs/days"]
+        MCRON["🧪 refresh_llm_models.yml\nCron: daily 1:30 AM UTC\n+ workflow_dispatch (dry_run)"]
         RCRON["🔁 retry_failed_episodes.yml\nCron: 4×/day (3,9,15,21 UTC)\n+ workflow_dispatch (limit)\nfresh waterfall instance per run"]
     end
 
@@ -22,6 +23,7 @@ graph TB
         EMAIL["Gmail SMTP\nPersonalized HTML email"]
         RECJOB["Weekly Recommendations Job\nLLM-ranked (scope=recommendations,\nheuristic fallback) + get_trending_sources"]
         BACKFILLJOB["Insight Backfill Job\nRe-extracts via waterfall (scope=pipeline)\nfrom saved transcript; resumable cursor;\none bounded batch per invocation"]
+        REFRESHJOB["LLM Model Refresh Job\nlist catalogs + probe each model;\nretire withdrawn, add working free ones"]
         RETRYJOB["Retry Failed Episodes Job\nReuses _process_episode (transcript-cache\nskip + exhaustion short-circuit);\nbounded batch, stops early if exhausted again;\nget_episodes_for_retry() atomically claims rows\n(bumps retry_after) so a concurrent caller can't\ndouble-process the same episode"]
     end
 
@@ -40,6 +42,7 @@ graph TB
         SUBS[("user_subscriptions\nuser_id → source_id")]
         AUTHUSERS[("auth.users\nSupabase Auth")]
         LLMCONFIG[("llm_provider_config\nscope, provider_key,\nenabled, priority")]
+        LLMCATALOG[("llm_model_catalog\nprovider, model_id,\nstatus, source, health")]
         BACKFILLJOBS[("backfill_jobs\nstatus, total/processed/\nsucceeded/failed_items,\ncursor_created_at, cursor_insight_id")]
         BACKFILLFAILS[("backfill_failures\njob_id, insight_id,\nepisode_id, error_msg")]
         DICT[("dictionary_entries\nword, pos, definition,\nexamples[], synonyms[]\nseeded from WordNet")]
@@ -116,6 +119,11 @@ graph TB
     BACKFILLJOB --> BACKFILLJOBS
     BACKFILLJOB --> BACKFILLFAILS
     RCRON --> RETRYJOB
+    MCRON --> REFRESHJOB
+    REFRESHJOB --> LLMCATALOG
+    LLM -.->|retired out, discovered in| LLMCATALOG
+    ARASK -.->|same catalog| LLMCATALOG
+    ARADMINLLM -.-> LLMCATALOG
     RETRYJOB --> INSIGHTS
     RETRYJOB --> TRANSCRIPTS
     RETRYJOB -.->|fresh instance each run, scope=pipeline| LLMCONFIG
@@ -367,6 +375,18 @@ erDiagram
         text type
         timestamptz created_at
     }
+    llm_model_catalog {
+        text provider PK
+        text model_id PK
+        text status
+        text source
+        int consecutive_failures
+        timestamptz first_seen_at
+        timestamptz last_checked_at
+        timestamptz last_ok_at
+        text last_error
+        int latency_ms
+    }
     llm_provider_config {
         text scope PK
         text provider_key PK
@@ -438,6 +458,8 @@ Providers are resolved from environment variables at runtime — no code changes
 | `EMAIL_PROVIDER` | `console` (dev) · `gmail_smtp` (prod) |
 
 ### LLM Waterfall (`LLM_PROVIDER=waterfall`)
+
+**Model catalog.** The curated ladder below is adjusted at build time by the `llm_model_catalog` table (migration 025), maintained daily by `worker/jobs/refresh_llm_models.py` using the rules in `model_catalog.py`: withdrawn models are dropped, newly discovered free models that pass a real request are appended as `<provider>_auto_<model>` slots (toggle/reorderable like any other) just before Cerebras. The dashboard applies the identical merge (`lib/llm-model-catalog.ts`). With no table the curated ladder is used unchanged, and the catalog can never empty the ladder. Cerebras keeps its own live discovery.
 
 `worker/providers/llm/provider_registry.py` declares every provider *adapter* that exists in code (`PROVIDER_SLOTS`) — Gemini 3.5 Flash/Flash-Lite, Groq GPT-OSS 120B/20B + Qwen3.8 27B, Cohere Command A+, Mistral Small + Ministral 14B, 3 OpenRouter free slots (including the `openrouter/free` router), and Cerebras. Every one of those is a fixed model string except **Cerebras** — declared last because since July 2026 it's a one-time $5 trial credit (card required, expires after 30 days, never auto-bills) rather than a free tier, so it only spends credit once every free provider is exhausted — whose catalog has changed shape before: `build_enabled_slots()` calls Cerebras's live `/v1/models` endpoint on each waterfall build and turns whatever it finds into slots (`_discover_cerebras_slots()`), so a model Cerebras adds later shows up as a new fallback automatically, no deploy needed. If that call fails for any reason (network, bad key, endpoint change) it falls back to `_CEREBRAS_FALLBACK_MODELS`, a one-entry hardcoded list (`gpt-oss-120b`, its Production-tier model) — so a Cerebras outage can't break every other provider's slot-building. The dashboard's `ask_ai`/`recommendations` side (`lib/llm-waterfall.ts`) stays on a single fixed Cerebras model rather than discovering live, since that runs per-request (would add latency/cost to every question) rather than once per pipeline run. Together AI was removed from the default ladder (no free tier any more; its adapter remains for `LLM_PROVIDER=together`). Free-tier lineups churn every few months — the ids were verified against each provider's live catalog and a real request on 2026-10-16 (Gemini 2.0/2.5, Groq's Llama 3.x and Cohere's `command-r` alias had all been retired, and a retired model just fails silently inside the waterfall), so re-verify periodically; a test enforces that every OpenRouter slot is `:free`, since a withdrawn `:free` slug can redirect to its paid version. Two adapter details matter for newer reasoning models: Cohere returns a `thinking` content block before the `text` block (the adapter reads only text blocks), and the dashboard's output cap is 2048 tokens because Gemini 3.x/Nemotron spend the budget on hidden reasoning. `build_enabled_slots(config)` resolves the full slot list against:
 
