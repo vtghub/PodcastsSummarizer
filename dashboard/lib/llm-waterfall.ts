@@ -1,5 +1,5 @@
 import { getSupabaseClient } from "@/lib/supabase";
-import { applyCatalog, loadModelCatalog, PROVIDER_ENV, type CatalogProvider, type CatalogRow } from "@/lib/llm-model-catalog";
+import { applyCatalog, envPresent, loadModelCatalog, PROVIDER_ENV, type CatalogProvider, type CatalogRow } from "@/lib/llm-model-catalog";
 
 export type LLMResult = { text: string; quotaExceeded?: boolean };
 
@@ -164,6 +164,32 @@ export async function callCohere(apiKey: string, model: string, prompt: string):
   return { text: blocks.filter((b) => (b.type ?? "text") === "text").map((b) => b.text ?? "").join("") };
 }
 
+// Cloudflare Workers AI: 10,000 free "Neurons" a day, shared by all models.
+// The account must stay on the Workers Free plan (Paid bills the excess).
+// Reasoning models, so they get a higher output ceiling than the rest.
+export async function callCloudflare(apiToken: string, model: string, prompt: string): Promise<LLMResult> {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? "";
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiToken}` },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: MAX_OUTPUT_TOKENS * 2,
+      temperature: 0.3,
+    }),
+  });
+  const body = await res.text();
+  if (!res.ok) {
+    if (res.status === 429) {
+      return { text: "", quotaExceeded: true };
+    }
+    throw new Error(`Cloudflare (${model}) ${res.status}: ${body}`);
+  }
+  const data = JSON.parse(body);
+  return { text: data?.choices?.[0]?.message?.content ?? "" };
+}
+
 // ── Waterfall ─────────────────────────────────────────────────────────────────
 
 // provider_key values must match the relevant scope's slots in
@@ -215,16 +241,20 @@ function builtInLadder(prompt: string): WaterfallStep[] {
   const cohereKey  = process.env.COHERE_API_KEY ?? "";
   const cerebrasKey = process.env.CEREBRAS_API_KEY ?? "";
   const openrouterKey = process.env.OPENROUTER_API_KEY ?? "";
+  const cloudflareKey = process.env.CLOUDFLARE_API_TOKEN ?? "";
+  const hasCloudflare = envPresent("CLOUDFLARE_API_TOKEN");
 
   return [
     { provider_key: "gemini",            name: "gemini-3.5-flash",           hasKey: !!geminiKey,  fn: () => callGemini(geminiKey, "gemini-3.5-flash", prompt) },
     { provider_key: "groq_gpt_oss_120b", name: "groq/gpt-oss-120b",          hasKey: !!groqKey,    fn: () => callGroqModel(groqKey, "openai/gpt-oss-120b", prompt) },
     { provider_key: "groq_qwen_27b",     name: "groq/qwen3.8-27b",           hasKey: !!groqKey,    fn: () => callGroqModel(groqKey, "qwen/qwen3.8-27b", prompt) },
+    { provider_key: "cloudflare_gpt_oss_120b", name: "cloudflare/gpt-oss-120b", hasKey: hasCloudflare, fn: () => callCloudflare(cloudflareKey, "@cf/openai/gpt-oss-120b", prompt) },
     { provider_key: "cohere",            name: "cohere/command-a-plus",      hasKey: !!cohereKey,  fn: () => callCohere(cohereKey, "command-a-plus-05-2026", prompt) },
     { provider_key: "mistral",           name: "mistral-small",              hasKey: !!mistralKey, fn: () => callMistral(mistralKey, "mistral-small-latest", prompt) },
     { provider_key: "mistral_ministral", name: "mistral/ministral-14b",      hasKey: !!mistralKey, fn: () => callMistral(mistralKey, "ministral-14b-latest", prompt) },
     { provider_key: "gemini_flash_lite", name: "gemini-3.5-flash-lite",      hasKey: !!geminiKey,  fn: () => callGemini(geminiKey, "gemini-3.5-flash-lite", prompt) },
     { provider_key: "groq_gpt_oss_20b",  name: "groq/gpt-oss-20b",           hasKey: !!groqKey,    fn: () => callGroqModel(groqKey, "openai/gpt-oss-20b", prompt) },
+    { provider_key: "cloudflare_glm_flash", name: "cloudflare/glm-4.7-flash", hasKey: hasCloudflare, fn: () => callCloudflare(cloudflareKey, "@cf/zai-org/glm-4.7-flash", prompt) },
     ...OPENROUTER_MODELS.map((m) => ({
       provider_key: m.key,
       name: m.name,
@@ -242,6 +272,7 @@ function callModel(provider: CatalogProvider, apiKey: string, model: string, pro
     case "mistral": return callMistral(apiKey, model, prompt);
     case "cohere": return callCohere(apiKey, model, prompt);
     case "openrouter": return callOpenRouterModel(apiKey, model, prompt);
+    case "cloudflare": return callCloudflare(apiKey, model, prompt);
   }
 }
 
@@ -253,16 +284,17 @@ async function buildLadder(prompt: string): Promise<WaterfallStep[]> {
     return {
       provider_key: key,
       name: `${row.provider}/${row.model_id}`,
-      hasKey: !!apiKey,
+      hasKey: envPresent(PROVIDER_ENV[row.provider]),
       fn: () => callModel(row.provider, apiKey, row.model_id, prompt),
     };
   });
 }
 
 /**
- * Runs `prompt` through the 12 JS-callable providers (Gemini 3.5 Flash/Flash-Lite,
- * Groq GPT-OSS 120B/20B + Qwen3.8 27B, Cohere Command A+, Mistral Small/Ministral,
- * 3 OpenRouter free slots, and Cerebras trial credit last), in the
+ * Runs `prompt` through the 14 JS-callable providers (Gemini 3.5 Flash/Flash-Lite,
+ * Groq GPT-OSS 120B/20B + Qwen3.8 27B, Cloudflare GPT-OSS 120B + GLM 4.7 Flash,
+ * Cohere Command A+, Mistral Small/Ministral, 3 OpenRouter free slots, and
+ * Cerebras trial credit last), in the
  * order/enabled-state configured for `scope` in llm_provider_config (falling
  * back to this default order if unconfigured), stopping at the first
  * non-quota-exceeded success.

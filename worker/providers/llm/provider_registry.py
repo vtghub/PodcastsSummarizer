@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from worker.providers.llm.model_catalog import PROVIDER_ENV, PROVIDER_LABEL
+from worker.providers.llm.model_catalog import PROVIDER_ENV, PROVIDER_EXTRA_ENV, PROVIDER_LABEL
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,12 @@ class ProviderSlot:
     build: Callable[[], object]  # returns an instance with a _generate_text(prompt) method
     provider: str = ""   # catalog identity (see model_catalog.py); empty for Cerebras,
     model: str = ""      # which is discovered live and not tracked in the catalog
+
+    @property
+    def configured(self) -> bool:
+        """True when every env var this slot needs is set."""
+        needed = (self.env_var, *PROVIDER_EXTRA_ENV.get(self.provider, ()))
+        return all(os.getenv(v) for v in needed)
 
 
 def _gemini():
@@ -81,6 +87,13 @@ def _mistral_2():
 def _cohere():
     from worker.providers.llm.cohere_llm import CohereLLMProvider
     return CohereLLMProvider()
+
+
+def _make_cloudflare(model: str) -> Callable[[], object]:
+    def _build():
+        from worker.providers.llm.cloudflare_llm import CloudflareLLMProvider
+        return CloudflareLLMProvider(model=model)
+    return _build
 
 
 def _make_cerebras(model: str) -> Callable[[], object]:
@@ -175,11 +188,15 @@ def _static_prefix_slots() -> list[ProviderSlot]:
         ProviderSlot("gemini", "Gemini 3.5 Flash", "GEMINI_API_KEY", _gemini, "gemini", s.GEMINI_MODEL),
         ProviderSlot("groq_gpt_oss_120b", "Groq — GPT-OSS 120B", "GROQ_API_KEY", _groq_primary, "groq", s.GROQ_MODEL),
         ProviderSlot("groq_qwen_27b", "Groq — Qwen3.8 27B", "GROQ_API_KEY", _groq_qwen, "groq", s.GROQ_MODEL_QWEN),
+        ProviderSlot("cloudflare_gpt_oss_120b", "Cloudflare — GPT-OSS 120B", "CLOUDFLARE_API_TOKEN",
+                     _make_cloudflare(s.CLOUDFLARE_MODEL), "cloudflare", s.CLOUDFLARE_MODEL),
         ProviderSlot("cohere", "Cohere Command A+", "COHERE_API_KEY", _cohere, "cohere", s.COHERE_MODEL),
         ProviderSlot("mistral", "Mistral Small", "MISTRAL_API_KEY", _mistral, "mistral", s.MISTRAL_MODEL),
         ProviderSlot("mistral_ministral", "Mistral — Ministral 14B", "MISTRAL_API_KEY", _mistral_2, "mistral", s.MISTRAL_MODEL_2),
         ProviderSlot("gemini_flash_lite", "Gemini 3.5 Flash-Lite", "GEMINI_API_KEY", _gemini_lite, "gemini", s.GEMINI_MODEL_LITE),
         ProviderSlot("groq_gpt_oss_20b", "Groq — GPT-OSS 20B", "GROQ_API_KEY", _groq_small, "groq", s.GROQ_MODEL_SMALL),
+        ProviderSlot("cloudflare_glm_flash", "Cloudflare — GLM 4.7 Flash", "CLOUDFLARE_API_TOKEN",
+                     _make_cloudflare(s.CLOUDFLARE_MODEL_2), "cloudflare", s.CLOUDFLARE_MODEL_2),
     ]
 
 
@@ -207,6 +224,9 @@ def build_model(provider: str, model: str):
     if provider == "openrouter":
         from worker.providers.llm.openrouter_llm import OpenRouterLLMProvider
         return OpenRouterLLMProvider(model=model)
+    if provider == "cloudflare":
+        from worker.providers.llm.cloudflare_llm import CloudflareLLMProvider
+        return CloudflareLLMProvider(model=model)
     raise ValueError(f"Unknown provider {provider!r}")
 
 
@@ -281,5 +301,5 @@ def build_enabled_slots(config: dict[str, dict], catalog: list[dict] | None = No
         override = config.get(slot.key)
         return override["priority"] if override else index
 
-    usable = [s for s in declared if os.getenv(s.env_var) and is_enabled(s)]
+    usable = [s for s in declared if s.configured and is_enabled(s)]
     return sorted(usable, key=lambda s: priority(s, declared.index(s)))

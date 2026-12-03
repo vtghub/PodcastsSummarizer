@@ -30,7 +30,7 @@ PROBE_PROMPT = (
 def _disable_retries() -> None:
     """A probe wants one honest answer, not minutes of backoff."""
     import importlib
-    for name in ("gemini_llm", "groq_llm", "mistral_llm", "cohere_llm", "openrouter_llm"):
+    for name in ("gemini_llm", "groq_llm", "mistral_llm", "cohere_llm", "openrouter_llm", "cloudflare_llm"):
         importlib.import_module(f"worker.providers.llm.{name}")._RETRY_DELAYS = []
 
 
@@ -154,10 +154,12 @@ def run(dry_run: bool = False) -> int:
     all_changes: list[str] = []
     checked = []
     for provider, env_var in mc.PROVIDER_ENV.items():
-        key = os.getenv(env_var)
-        if not key:
-            all_changes.append(f"{provider}: skipped, {env_var} not set")
+        needed = (env_var, *mc.PROVIDER_EXTRA_ENV.get(provider, ()))
+        missing = [v for v in needed if not os.getenv(v)]
+        if missing:
+            all_changes.append(f"{provider}: skipped, {', '.join(missing)} not set")
             continue
+        key = os.getenv(env_var)
         updates, changes = refresh_provider(provider, key, rows, now)
         checked.append(provider)
         all_updates += updates

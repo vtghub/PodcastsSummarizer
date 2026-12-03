@@ -4,7 +4,7 @@ import { getSupabaseClient } from "@/lib/supabase";
 // worker/providers/llm/provider_registry.py — keep the two in step. Rows are
 // maintained daily by worker/jobs/refresh_llm_models.py (migration 025).
 
-export type CatalogProvider = "gemini" | "groq" | "mistral" | "cohere" | "openrouter";
+export type CatalogProvider = "gemini" | "groq" | "mistral" | "cohere" | "openrouter" | "cloudflare";
 
 export interface CatalogRow {
   provider: CatalogProvider;
@@ -19,10 +19,21 @@ export const PROVIDER_ENV: Record<CatalogProvider, string> = {
   mistral: "MISTRAL_API_KEY",
   cohere: "COHERE_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
+  cloudflare: "CLOUDFLARE_API_TOKEN",
 };
 
+/** Env vars needed on top of the key (Cloudflare's account id is part of its URL). */
+const EXTRA_ENV: Record<string, string[]> = {
+  CLOUDFLARE_API_TOKEN: ["CLOUDFLARE_ACCOUNT_ID"],
+};
+
+/** True when `envVar`, and anything it can't work without, is set in this environment. */
+export function envPresent(envVar: string): boolean {
+  return [envVar, ...(EXTRA_ENV[envVar] ?? [])].every((v) => Boolean(process.env[v]));
+}
+
 const PROVIDER_LABEL: Record<CatalogProvider, string> = {
-  gemini: "Gemini", groq: "Groq", mistral: "Mistral", cohere: "Cohere", openrouter: "OpenRouter",
+  gemini: "Gemini", groq: "Groq", mistral: "Mistral", cohere: "Cohere", openrouter: "OpenRouter", cloudflare: "Cloudflare",
 };
 
 /** The model each built-in slot calls (same ids as the worker's settings defaults). */
@@ -38,6 +49,8 @@ export const SLOT_MODELS: Record<string, { provider: CatalogProvider; model: str
   openrouter_laguna_s:       { provider: "openrouter", model: "poolside/laguna-s-2.1:free" },
   openrouter_nemotron_super: { provider: "openrouter", model: "nvidia/nemotron-3-super-120b-a12b:free" },
   openrouter_free:           { provider: "openrouter", model: "openrouter/free" },
+  cloudflare_gpt_oss_120b:   { provider: "cloudflare", model: "@cf/openai/gpt-oss-120b" },
+  cloudflare_glm_flash:      { provider: "cloudflare", model: "@cf/zai-org/glm-4.7-flash" },
 };
 
 export function autoSlotKey(provider: string, model: string): string {

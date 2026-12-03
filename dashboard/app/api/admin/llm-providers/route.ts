@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdmin, getUserId } from "@/lib/auth";
 import { getSupabaseClient } from "@/lib/supabase";
-import { applyCatalog, autoDisplayName, loadModelCatalog, PROVIDER_ENV, type CatalogRow } from "@/lib/llm-model-catalog";
+import { applyCatalog, autoDisplayName, envPresent, loadModelCatalog, PROVIDER_ENV, type CatalogRow } from "@/lib/llm-model-catalog";
 
 type Scope = "pipeline" | "ask_ai" | "recommendations";
 const SCOPES: Scope[] = ["pipeline", "ask_ai", "recommendations"];
@@ -37,11 +37,13 @@ const PIPELINE_SLOTS = [
   { key: "gemini", display_name: "Gemini 3.5 Flash", env_var: "GEMINI_API_KEY", runs_here: false },
   { key: "groq_gpt_oss_120b", display_name: "Groq — GPT-OSS 120B", env_var: "GROQ_API_KEY", runs_here: false },
   { key: "groq_qwen_27b", display_name: "Groq — Qwen3.8 27B", env_var: "GROQ_API_KEY", runs_here: false },
+  { key: "cloudflare_gpt_oss_120b", display_name: "Cloudflare — GPT-OSS 120B", env_var: "CLOUDFLARE_API_TOKEN", runs_here: false },
   { key: "cohere", display_name: "Cohere Command A+", env_var: "COHERE_API_KEY", runs_here: false },
   { key: "mistral", display_name: "Mistral Small", env_var: "MISTRAL_API_KEY", runs_here: false },
   { key: "mistral_ministral", display_name: "Mistral — Ministral 14B", env_var: "MISTRAL_API_KEY", runs_here: false },
   { key: "gemini_flash_lite", display_name: "Gemini 3.5 Flash-Lite", env_var: "GEMINI_API_KEY", runs_here: false },
   { key: "groq_gpt_oss_20b", display_name: "Groq — GPT-OSS 20B", env_var: "GROQ_API_KEY", runs_here: false },
+  { key: "cloudflare_glm_flash", display_name: "Cloudflare — GLM 4.7 Flash", env_var: "CLOUDFLARE_API_TOKEN", runs_here: false },
   { key: "openrouter_laguna_s", display_name: "Poolside Laguna S 2.1 (OpenRouter)", env_var: "OPENROUTER_API_KEY", runs_here: false },
   { key: "openrouter_nemotron_super", display_name: "NVIDIA Nemotron 3 Super (OpenRouter)", env_var: "OPENROUTER_API_KEY", runs_here: false },
   { key: "openrouter_free", display_name: "OpenRouter Free Router", env_var: "OPENROUTER_API_KEY", runs_here: false },
@@ -61,11 +63,13 @@ const ASK_AI_SLOTS = [
   { key: "gemini", display_name: "Gemini 3.5 Flash", env_var: "GEMINI_API_KEY", runs_here: true },
   { key: "groq_gpt_oss_120b", display_name: "Groq — GPT-OSS 120B", env_var: "GROQ_API_KEY", runs_here: true },
   { key: "groq_qwen_27b", display_name: "Groq — Qwen3.8 27B", env_var: "GROQ_API_KEY", runs_here: true },
+  { key: "cloudflare_gpt_oss_120b", display_name: "Cloudflare — GPT-OSS 120B", env_var: "CLOUDFLARE_API_TOKEN", runs_here: true },
   { key: "cohere", display_name: "Cohere Command A+", env_var: "COHERE_API_KEY", runs_here: true },
   { key: "mistral", display_name: "Mistral Small", env_var: "MISTRAL_API_KEY", runs_here: true },
   { key: "mistral_ministral", display_name: "Mistral — Ministral 14B", env_var: "MISTRAL_API_KEY", runs_here: true },
   { key: "gemini_flash_lite", display_name: "Gemini 3.5 Flash-Lite", env_var: "GEMINI_API_KEY", runs_here: true },
   { key: "groq_gpt_oss_20b", display_name: "Groq — GPT-OSS 20B", env_var: "GROQ_API_KEY", runs_here: true },
+  { key: "cloudflare_glm_flash", display_name: "Cloudflare — GLM 4.7 Flash", env_var: "CLOUDFLARE_API_TOKEN", runs_here: true },
   { key: "openrouter_laguna_s", display_name: "Poolside Laguna S 2.1 (OpenRouter)", env_var: "OPENROUTER_API_KEY", runs_here: true },
   { key: "openrouter_nemotron_super", display_name: "NVIDIA Nemotron 3 Super (OpenRouter)", env_var: "OPENROUTER_API_KEY", runs_here: true },
   { key: "openrouter_free", display_name: "OpenRouter Free Router", env_var: "OPENROUTER_API_KEY", runs_here: true },
@@ -126,7 +130,7 @@ export async function GET() {
         // Only meaningful when runs_here — this dashboard process never
         // calls the worker-only providers, so checking its own env for them
         // would be checking the wrong environment entirely.
-        env_var_present_here: slot.runs_here ? Boolean(process.env[slot.env_var]) : null,
+        env_var_present_here: slot.runs_here ? envPresent(slot.env_var) : null,
         enabled: row?.enabled ?? true,
         priority: row?.priority ?? index,
       };
