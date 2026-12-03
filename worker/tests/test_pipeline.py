@@ -301,6 +301,53 @@ class TestEmailFanOut:
         # Both users attempted despite first failure
         assert email.send_digest.call_count == 2
 
+    def _run_weekly(self, monkeypatch, insights_for_date, **user_kw):
+        from worker.jobs import pipeline
+
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 7, 13, 12, 0, tzinfo=tz)  # a Monday
+
+        monkeypatch.setattr(pipeline, "datetime", Frozen)
+        monkeypatch.setenv("NEXT_APP_URL", "https://app.example/")
+        user = _make_user(digest_frequency="weekly", digest_day_of_week=0, **user_kw)
+        storage = self._make_storage([user], {user.user_id: ["src1"]}, {})
+        storage.get_insights_by_date_and_sources.side_effect = lambda d, s: insights_for_date.get(d, [])
+        storage.get_source.return_value = _make_source()
+        storage.get_episode.return_value = _make_episode()
+        email = MagicMock()
+        with patch("worker.jobs.pipeline.get_email_provider", return_value=email):
+            pipeline._send_per_user_digests(storage, "2026-07-13", force=True)
+        return storage, email
+
+    def test_weekly_user_gets_the_previous_seven_days(self, monkeypatch):
+        by_date = {d: [_make_insight(id=d, date=d)] for d in ("2026-07-05", "2026-07-06", "2026-07-12", "2026-07-13")}
+        storage, email = self._run_weekly(monkeypatch, by_date)
+        email.send_digest.assert_not_called()
+        _, period, by_domain, titles, app_url = email.send_weekly_digest.call_args.args
+        assert period == "2026-07-06 to 2026-07-12"
+        assert [i.id for i in by_domain["Technology & AI"]] == ["2026-07-12", "2026-07-06"]
+        assert set(titles) == {"2026-07-12", "2026-07-06"}
+        assert app_url == "https://app.example"
+        assert storage.get_insights_by_date_and_sources.call_count == 7
+
+    def test_weekly_user_with_a_quiet_week_gets_nothing(self, monkeypatch):
+        _, email = self._run_weekly(monkeypatch, {})
+        email.send_weekly_digest.assert_not_called()
+
+    def test_weekly_email_shows_teasers_and_links_not_full_cards(self):
+        from worker.providers.email.gmail_smtp import _render_week_summary_html, _render_week_summary_text
+        summary = "First sentence <b>here</b>. " + "Filler words go on and on. " * 20
+        ins = _make_insight(summary=summary, key_points=["SECRET POINT"])
+        args = ("2026-07-06 to 2026-07-12", {"Technology & AI": [ins]}, {"ins1": "Pod — Ep"}, "https://app.example")
+        for body in (_render_week_summary_html(*args), _render_week_summary_text(*args)):
+            assert "https://app.example/insight/ins1" in body
+            assert "Pod — Ep" in body
+            assert "SECRET POINT" not in body
+            assert body.count("Filler words") < 20
+        assert "<b>here</b>" not in _render_week_summary_html(*args)
+
     def test_fallback_to_single_digest_when_no_users(self):
         from worker.jobs.pipeline import _send_per_user_digests
         storage = MagicMock()
@@ -1293,6 +1340,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         with self._no_cerebras_discovery:
             slots = build_enabled_slots({})
         assert [s.key for s in slots] == [s.key for s in PROVIDER_SLOTS]
@@ -1301,6 +1349,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         config = {"gemini": {"enabled": False, "priority": 0}}
         with self._no_cerebras_discovery:
             slots = build_enabled_slots(config)
@@ -1311,6 +1360,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         # Push cohere to the very front
         config = {"cohere": {"enabled": True, "priority": -1}}
         with self._no_cerebras_discovery:
@@ -1339,6 +1389,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         with self._no_cerebras_discovery:
             keys = [s.key for s in build_enabled_slots({})]
         first_cerebras = next(i for i, k in enumerate(keys) if k.startswith("cerebras_"))
@@ -1603,3 +1654,58 @@ class TestCerebrasModelDiscovery:
 
         providers = [s.build() for s in slots]
         assert [p._model for p in providers] == ["model-a", "model-b"]
+
+
+class TestCloudflare:
+    """Workers AI needs two settings, shares one daily allocation, and is never auto-added."""
+
+    def _provider(self, monkeypatch):
+        from worker.providers.llm import cloudflare_llm
+        monkeypatch.setattr(cloudflare_llm, "CLOUDFLARE_API_TOKEN", "fake-token")
+        monkeypatch.setattr(cloudflare_llm, "CLOUDFLARE_ACCOUNT_ID", "fake-account")
+        monkeypatch.setattr(cloudflare_llm.time, "sleep", lambda s: None)
+        return cloudflare_llm, cloudflare_llm.CloudflareLLMProvider(model="@cf/openai/gpt-oss-120b")
+
+    def test_slot_needs_both_token_and_account_id(self, monkeypatch):
+        from worker.providers.llm.provider_registry import PROVIDER_SLOTS
+        slot = next(s for s in PROVIDER_SLOTS if s.key == "cloudflare_gpt_oss_120b")
+        monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "t")
+        monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+        assert not slot.configured
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a")
+        assert slot.configured
+
+    def test_returns_reply_text_and_calls_the_account_url(self, monkeypatch):
+        module, provider = self._provider(monkeypatch)
+        reply = MagicMock(ok=True)
+        reply.json.return_value = {"choices": [{"message": {"content": " hi "}}]}
+        with patch.object(module.requests, "post", return_value=reply) as post:
+            assert provider._generate_text("p") == "hi"
+        assert "/accounts/fake-account/ai/v1/chat/completions" in post.call_args.args[0]
+
+    def test_reply_with_only_reasoning_is_empty(self, monkeypatch):
+        module, provider = self._provider(monkeypatch)
+        reply = MagicMock(ok=True)
+        reply.json.return_value = {"choices": [{"message": {"content": None}}]}
+        with patch.object(module.requests, "post", return_value=reply):
+            assert provider._generate_text("p") == ""
+
+    @pytest.mark.parametrize("body,calls", [
+        ("you have used up your daily free allocation of 10,000 neurons", 1),
+        ("too many requests", 4),
+    ])
+    def test_retries_rate_limits_but_not_a_spent_daily_allocation(self, monkeypatch, body, calls):
+        module, provider = self._provider(monkeypatch)
+        reply = MagicMock(ok=False, status_code=429, text=body)
+        with patch.object(module.requests, "post", return_value=reply) as post:
+            with pytest.raises(RuntimeError, match="429"):
+                provider._generate_text("p")
+        assert post.call_count == calls
+
+    def test_catalog_checks_health_but_never_adds(self):
+        from worker.providers.llm.model_catalog import classify_error, list_models, select_candidates
+        listed = list_models("cloudflare", "unused")
+        assert len(listed) == 2
+        assert select_candidates("cloudflare", listed) == []
+        assert classify_error("Cloudflare/x 400: 5007: No such model x") == "gone"
+

@@ -108,6 +108,17 @@ TOGETHER_MODEL = os.getenv("TOGETHER_MODEL", "meta-llama/Meta-Llama-3.1-8B-Instr
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 
 # ---------------------------------------------------------------------------
+# Cloudflare Workers AI (free: 10,000 Neurons/day shared across models, reset
+# 00:00 UTC). Keep the account on the Workers FREE plan — Paid bills overage.
+# Needs both the API token and the account id.
+# ---------------------------------------------------------------------------
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "")
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+CLOUDFLARE_MODEL = os.getenv("CLOUDFLARE_MODEL", "@cf/openai/gpt-oss-120b")
+# Far cheaper in Neurons, so it stretches the same daily allocation further.
+CLOUDFLARE_MODEL_2 = os.getenv("CLOUDFLARE_MODEL_2", "@cf/zai-org/glm-4.7-flash")
+
+# ---------------------------------------------------------------------------
 # Ollama (local LLM alternative)
 # ---------------------------------------------------------------------------
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")

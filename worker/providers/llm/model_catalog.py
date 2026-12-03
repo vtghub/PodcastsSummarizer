@@ -15,6 +15,7 @@ Safety rules, in order of importance:
     account/network problem (401/403). Only "this model is gone" or repeatedly
     unusable output counts, and only after several consecutive checks.
   * If a provider's catalog can't be listed, leave that provider untouched.
+  * Cloudflare is health-checked only; its models are never auto-added.
 
 Cerebras is deliberately absent: the registry already discovers it live.
 """
@@ -41,10 +42,13 @@ PROVIDER_ENV = {
     "mistral": "MISTRAL_API_KEY",
     "cohere": "COHERE_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
+    "cloudflare": "CLOUDFLARE_API_TOKEN",
 }
+# Further env vars a provider can't work without.
+PROVIDER_EXTRA_ENV = {"cloudflare": ("CLOUDFLARE_ACCOUNT_ID",)}
 PROVIDER_LABEL = {
     "gemini": "Gemini", "groq": "Groq", "mistral": "Mistral",
-    "cohere": "Cohere", "openrouter": "OpenRouter",
+    "cohere": "Cohere", "openrouter": "OpenRouter", "cloudflare": "Cloudflare",
 }
 
 _TIMEOUT = 30
@@ -89,6 +93,12 @@ def list_models(provider: str, api_key: str) -> list[dict]:
             out.append({"id": m["id"], "context": m.get("context_length"), "created": m.get("created"),
                         "free": free, "text_only_output": outputs == ["text"]})
         return out
+    if provider == "cloudflare":
+        # Health checks only: just the curated models are "listed", so a
+        # withdrawn one is caught by its probe and nothing is ever auto-added
+        # (some Workers AI models need a paid billing method).
+        from worker.config import settings as s
+        return [{"id": s.CLOUDFLARE_MODEL}, {"id": s.CLOUDFLARE_MODEL_2}]
     raise ValueError(f"Unknown provider {provider!r}")
 
 
@@ -111,6 +121,8 @@ def _too_small(model_id: str) -> bool:
 
 def select_candidates(provider: str, models: list[dict]) -> list[str]:
     """Models suitable for text summarisation on a free key, best first."""
+    if provider == "cloudflare":
+        return []  # curated only — see list_models
     models = [x for x in models if not _too_small(x["id"])]
     if provider == "gemini":
         hits = [(float(m.group(1)), 0 if m.group(2) else 1, m.group(0))
@@ -140,7 +152,7 @@ def select_candidates(provider: str, models: list[dict]) -> list[str]:
 
 _GONE = re.compile(
     r"\b404\b|no longer available|does not exist|model_not_found|not found|decommission|"
-    r"unavailable for free|was removed|has been removed|deprecated", re.IGNORECASE)
+    r"unavailable for free|was removed|has been removed|deprecated|no such model", re.IGNORECASE)
 _AUTH = re.compile(r"\b401\b|\b403\b|unauthorized|access denied|invalid api key|permission", re.IGNORECASE)
 _TRANSIENT = re.compile(
     r"\b429\b|\b5\d\d\b|rate.?limit|quota|exhausted|timed? ?out|timeout|deadline|overloaded|"

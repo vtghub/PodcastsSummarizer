@@ -17,6 +17,8 @@ interface Props {
   insight: Insight;
   domainColor: { bg: string; text: string; border: string; dot: string };
   isAuthed: boolean;
+  /** Start with every section open (used on the single-insight page). */
+  defaultExpanded?: boolean;
 }
 
 interface Comment {
@@ -143,9 +145,9 @@ function buildCopyPlain(insight: Insight, shareUrl: string): string {
   return lines.join("\n");
 }
 
-export default function InsightCard({ insight, domainColor, isAuthed }: Props) {
+export default function InsightCard({ insight, domainColor, isAuthed, defaultExpanded = false }: Props) {
   const router = useRouter();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const { enabled: ttsEnabled } = useTTS();
   const speechText = useMemo(() => buildSpeechText(insight), [insight]);
   const { speaking, speak } = useSpeech(speechText);
