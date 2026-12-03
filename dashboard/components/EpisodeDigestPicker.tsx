@@ -535,6 +535,7 @@ export default function EpisodeDigestPicker({ subscribedSources }: Props) {
       {episodeId && selectedEpisode && (
         <div className="space-y-2 pt-1">
           <button
+            type="button"
             onClick={() => router.push(`/ask?episode=${encodeURIComponent(selectedEpisode.id)}`)}
             className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors border"
             style={{ background: "var(--bg-elevated)", borderColor: "var(--bdr)", color: "var(--txt-2)" }}
@@ -545,6 +546,7 @@ export default function EpisodeDigestPicker({ subscribedSources }: Props) {
 
           {selectedStatus === "processed" && (
             <button
+              type="button"
               onClick={handleSend}
               disabled={busy || state === "sent"}
               className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors border disabled:opacity-60"
@@ -563,6 +565,7 @@ export default function EpisodeDigestPicker({ subscribedSources }: Props) {
 
           {selectedStatus === "queued" && (
             <button
+              type="button"
               disabled
               className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-60 text-white"
               style={{ background: "#6b7280" }}
@@ -574,6 +577,7 @@ export default function EpisodeDigestPicker({ subscribedSources }: Props) {
 
           {selectedStatus === "unprocessed" && (
             <button
+              type="button"
               onClick={handleProcess}
               disabled={busy || state === "queued"}
               className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 text-white"
