@@ -33,8 +33,9 @@ _CHUNK_TARGET_CHARS = 12_000
 
 def _build_steps(scope: str) -> list[WaterfallStep]:
     from worker.core.registry import get_storage_provider
-    config = get_storage_provider().get_llm_provider_config(scope)
-    slots = build_enabled_slots(config)
+    storage = get_storage_provider()
+    config = storage.get_llm_provider_config(scope)
+    slots = build_enabled_slots(config, storage.get_llm_model_catalog())
     return [WaterfallStep(slot.display_name, slot.build()._generate_text) for slot in slots]
 
 

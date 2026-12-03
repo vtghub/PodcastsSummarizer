@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "@/lib/supabase";
+import { applyCatalog, loadModelCatalog, PROVIDER_ENV, type CatalogProvider, type CatalogRow } from "@/lib/llm-model-catalog";
 
 export type LLMResult = { text: string; quotaExceeded?: boolean };
 
@@ -207,7 +208,7 @@ const OPENROUTER_MODELS: { key: string; name: string; model: string }[] = [
  * probeLadder() so the "Test providers" button always exercises exactly the
  * calls the real waterfall makes — they can't drift apart.
  */
-function buildLadder(prompt: string): WaterfallStep[] {
+function builtInLadder(prompt: string): WaterfallStep[] {
   const geminiKey  = process.env.GEMINI_API_KEY ?? "";
   const groqKey    = process.env.GROQ_API_KEY ?? "";
   const mistralKey = process.env.MISTRAL_API_KEY ?? "";
@@ -234,6 +235,30 @@ function buildLadder(prompt: string): WaterfallStep[] {
   ];
 }
 
+function callModel(provider: CatalogProvider, apiKey: string, model: string, prompt: string): Promise<LLMResult> {
+  switch (provider) {
+    case "gemini": return callGemini(apiKey, model, prompt);
+    case "groq": return callGroqModel(apiKey, model, prompt);
+    case "mistral": return callMistral(apiKey, model, prompt);
+    case "cohere": return callCohere(apiKey, model, prompt);
+    case "openrouter": return callOpenRouterModel(apiKey, model, prompt);
+  }
+}
+
+/** The built-in ladder adjusted by the daily model catalog (retired out, discovered in). */
+async function buildLadder(prompt: string): Promise<WaterfallStep[]> {
+  const rows = await loadModelCatalog();
+  return applyCatalog(builtInLadder(prompt), (s) => s.provider_key, rows, (row: CatalogRow, key) => {
+    const apiKey = process.env[PROVIDER_ENV[row.provider]] ?? "";
+    return {
+      provider_key: key,
+      name: `${row.provider}/${row.model_id}`,
+      hasKey: !!apiKey,
+      fn: () => callModel(row.provider, apiKey, row.model_id, prompt),
+    };
+  });
+}
+
 /**
  * Runs `prompt` through the 12 JS-callable providers (Gemini 3.5 Flash/Flash-Lite,
  * Groq GPT-OSS 120B/20B + Qwen3.8 27B, Cohere Command A+, Mistral Small/Ministral,
@@ -243,7 +268,7 @@ function buildLadder(prompt: string): WaterfallStep[] {
  * non-quota-exceeded success.
  */
 export async function runWaterfall(scope: string, prompt: string): Promise<{ text: string; model: string }> {
-  const defaultOrder = buildLadder(prompt);
+  const defaultOrder = await buildLadder(prompt);
 
   const config = await loadScopeConfig(scope);
 
@@ -341,5 +366,6 @@ async function probeStep(step: WaterfallStep, timeoutMs: number): Promise<ProbeR
  * pooled across its 3 slots).
  */
 export async function probeLadder(timeoutMs = 40_000): Promise<ProbeResult[]> {
-  return Promise.all(buildLadder(PROBE_PROMPT).map((step) => probeStep(step, timeoutMs)));
+  const steps = await buildLadder(PROBE_PROMPT);
+  return Promise.all(steps.map((step) => probeStep(step, timeoutMs)));
 }

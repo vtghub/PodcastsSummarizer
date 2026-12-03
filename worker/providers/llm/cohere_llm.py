@@ -21,9 +21,10 @@ _RETRY_DELAYS = [4, 16, 64]  # seconds; only for transient rate-limit errors
 
 class CohereLLMProvider(LLMProvider):
 
-    def __init__(self):
+    def __init__(self, model: str = COHERE_MODEL):
         if not COHERE_API_KEY:
             raise ValueError("COHERE_API_KEY is not set. Add it to your .env file.")
+        self._model = model
 
     def extract_insights(self, episode: Episode, transcript: Transcript, domain: str) -> Insight:
         if len(transcript.text) > _MAX_TRANSCRIPT_CHARS:
@@ -69,7 +70,7 @@ class CohereLLMProvider(LLMProvider):
                     "https://api.cohere.com/v2/chat",
                     headers={"Authorization": f"Bearer {COHERE_API_KEY}", "Content-Type": "application/json"},
                     json={
-                        "model": COHERE_MODEL,
+                        "model": self._model,
                         "messages": [{"role": "user", "content": prompt}],
                         "max_tokens": 2048,
                         "temperature": 0.3,
