@@ -457,6 +457,41 @@ class TestProcessEpisode:
         llm.extract_insights.assert_called_once()
 
 
+class TestSystemicFailureReason:
+    """Only systemic breakage should mark a scheduled pipeline run as failed."""
+
+    def _reason(self, **kw):
+        from worker.jobs.pipeline import systemic_failure_reason
+        base = dict(insights=0, deferred=0, errors=[], sources=20, feed_errors=0)
+        return systemic_failure_reason({**base, **kw})
+
+    def test_clean_run_is_healthy(self):
+        assert self._reason(insights=5) is None
+        assert self._reason() is None  # nothing new to process
+
+    def test_one_bad_episode_does_not_fail_a_productive_run(self):
+        # The real Nov 25 run: 4 insights, one Cloudflare-blocked download
+        assert self._reason(insights=4, errors=["audio download: 403"]) is None
+
+    def test_one_bad_episode_alone_does_not_fail_the_run(self):
+        assert self._reason(errors=["audio download: 403"]) is None
+
+    def test_several_failures_with_nothing_produced_fails(self):
+        assert "3 episodes failed" in self._reason(errors=["a", "b", "c"])
+
+    def test_all_providers_exhausted_with_nothing_produced_fails(self):
+        assert "exhausted" in self._reason(deferred=6, errors=["LLM: all failed"])
+
+    def test_exhaustion_after_some_success_is_not_a_failure(self):
+        assert self._reason(insights=3, deferred=2, errors=["LLM"]) is None
+
+    def test_every_feed_failing_fails(self):
+        assert "every source feed" in self._reason(sources=2, feed_errors=2, errors=["x", "y"])
+
+    def test_some_feeds_failing_is_tolerated(self):
+        assert self._reason(feed_errors=3, errors=["x", "y", "z"]) is None
+
+
 # ── Episode-title variant heuristics ─────────────────────────────────────────
 
 class TestEpisodeFilters:
@@ -1376,6 +1411,140 @@ class TestCohereResponseParsing:
         with patch("worker.providers.llm.cohere_llm.requests.post",
                    return_value=self._response([{"type": "text", "text": "OK"}])):
             assert provider._generate_text("hi") == "OK"
+
+
+class TestModelCatalog:
+    """Auto add/retire rules for the free-model ladder."""
+
+    def _row(self, **kw):
+        return {"provider": "groq", "model_id": "m1", "status": "active", "source": "seed",
+                "consecutive_failures": 0, **kw}
+
+    @pytest.mark.parametrize("message,expected", [
+        ("OpenRouter/x 404: x is no longer available on OpenRouter", "gone"),
+        ("The model `llama-3.1-8b-instant` does not exist or you do not have access to it. 404", "gone"),
+        ("model 'command-r' was removed on September 15, 2025", "gone"),
+        ("Error code: 403 - Access denied. Please check your network settings.", "auth"),
+        ("Mistral 429: Rate limit exceeded", "transient"),
+        ("429 You exceeded your current quota", "transient"),
+        ("504 Deadline expired before operation could complete.", "transient"),
+        ("something nobody has seen before", "transient"),
+    ])
+    def test_classify_error(self, message, expected):
+        from worker.providers.llm.model_catalog import classify_error
+        assert classify_error(message) == expected
+
+    def test_retires_only_after_consecutive_gone_checks(self):
+        from worker.providers.llm.model_catalog import next_state
+        now = datetime.now(timezone.utc)
+        first = next_state(self._row(), "gone", now)
+        assert first["status"] == "active"
+        assert next_state(first, "gone", now)["status"] == "retired"
+
+    def test_transient_and_auth_never_retire(self):
+        from worker.providers.llm.model_catalog import next_state
+        row = self._row()
+        for outcome in ["transient", "auth"] * 5:
+            row = next_state(row, outcome, datetime.now(timezone.utc))
+        assert row["status"] == "active" and row["consecutive_failures"] == 0
+
+    def test_success_restores_a_retired_model(self):
+        from worker.providers.llm.model_catalog import next_state
+        row = next_state(self._row(status="retired", consecutive_failures=4), "ok", datetime.now(timezone.utc))
+        assert row["status"] == "active" and row["consecutive_failures"] == 0
+
+    def test_openrouter_candidates_can_never_be_paid(self):
+        from worker.providers.llm.model_catalog import select_candidates
+        base = {"context": 200_000, "text_only_output": True, "created": 1}
+        models = [
+            {"id": "a/good:free", "free": True, **base},
+            {"id": "a/paid", "free": False, **base},
+            {"id": "a/priced:free", "free": False, **base},
+            {"id": "a/zero-price-no-suffix", "free": True, **base},
+            {"id": "a/content-safety:free", "free": True, **base},
+        ]
+        assert select_candidates("openrouter", models) == ["a/good:free"]
+
+    def test_tiny_models_are_not_candidates(self):
+        from worker.providers.llm.model_catalog import select_candidates
+        ids = ["ministral-3b-latest", "ministral-8b-latest", "ministral-14b-latest"]
+        assert select_candidates("mistral", [{"id": i} for i in ids]) == ["ministral-14b-latest", "ministral-8b-latest"]
+        small = {"id": "liquid/lfm-3-1.7b:free", "free": True, "context": 100_000, "text_only_output": True}
+        assert select_candidates("openrouter", [small]) == []
+
+    def test_slow_new_model_is_not_added(self):
+        from worker.jobs.refresh_llm_models import refresh_provider
+        updates, _ = refresh_provider(
+            "groq", "k", [], datetime.now(timezone.utc),
+            probe_fn=lambda p, m: ("ok", "", 45_000 if m == "new/slow" else 5),
+            list_fn=lambda p, k: [{"id": "new/slow", "context": 100_000}])
+        assert next(u for u in updates if u["model_id"] == "new/slow")["status"] == "retired"
+
+    def test_gemini_candidates_are_flash_only_newest_first(self):
+        from worker.providers.llm.model_catalog import select_candidates
+        ids = ["gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-3.1-pro-preview",
+               "gemini-3.8-flash-tts", "gemini-flash-latest"]
+        assert select_candidates("gemini", [{"id": i} for i in ids]) == [
+            "gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.5-flash"]
+
+    def test_refresh_retires_missing_models_and_adds_working_ones(self):
+        from worker.jobs.refresh_llm_models import refresh_provider
+        from worker.providers.llm.provider_registry import PROVIDER_SLOTS
+        now = datetime.now(timezone.utc)
+        seeds = [s.model for s in PROVIDER_SLOTS if s.provider == "groq"]
+        dead = seeds[0]
+        rows = [self._row(model_id=dead, consecutive_failures=1)]
+        listed = [{"id": m, "context": 100_000} for m in [*seeds[1:], "new/model", "new/broken"]]
+        updates, changes = refresh_provider(
+            "groq", "k", rows, now,
+            probe_fn=lambda p, m: ("bad_output", "junk", 5) if m == "new/broken" else ("ok", "", 5),
+            list_fn=lambda p, k: listed)
+        by = {u["model_id"]: u for u in updates}
+        assert by[dead]["status"] == "retired"
+        assert by["new/model"]["status"] == "active" and by["new/model"]["source"] == "discovered"
+        assert by["new/broken"]["status"] == "retired"
+        assert any("RETIRED" in c for c in changes) and any("ADDED" in c for c in changes)
+
+    def test_refresh_leaves_provider_alone_when_listing_fails(self):
+        from worker.jobs.refresh_llm_models import refresh_provider
+
+        def boom(p, k):
+            raise RuntimeError("403 Access denied")
+
+        updates, changes = refresh_provider("groq", "k", [self._row()], datetime.now(timezone.utc),
+                                            probe_fn=None, list_fn=boom)
+        assert updates == [] and "left unchanged" in changes[0]
+
+    def test_apply_catalog_swaps_models_and_keeps_cerebras_last(self):
+        from worker.providers.llm.provider_registry import PROVIDER_SLOTS, apply_catalog
+        dead = next(s for s in PROVIDER_SLOTS if s.key == "openrouter_laguna_s")
+        slots = apply_catalog(PROVIDER_SLOTS, [
+            self._row(provider="openrouter", model_id=dead.model, status="retired"),
+            self._row(provider="openrouter", model_id="x/new:free", source="discovered"),
+        ])
+        keys = [s.key for s in slots]
+        assert "openrouter_laguna_s" not in keys
+        assert "openrouter_auto_x_new_free" in keys
+        assert keys[-1].startswith("cerebras_")
+
+    def test_hung_model_times_out_as_transient(self):
+        import time as _time
+        from worker.jobs import refresh_llm_models as job
+
+        class Hung:
+            def _generate_text(self, prompt):
+                _time.sleep(5)
+
+        with patch.object(job, "build_model", return_value=Hung()):
+            outcome, detail, _ = job.probe("gemini", "m", timeout_s=0.05)
+        assert outcome == "transient" and "timed out" in detail
+
+    def test_apply_catalog_never_empties_the_ladder(self):
+        from worker.providers.llm.provider_registry import PROVIDER_SLOTS, apply_catalog
+        static = [s for s in PROVIDER_SLOTS if s.provider]
+        catalog = [self._row(provider=s.provider, model_id=s.model, status="retired") for s in static]
+        assert apply_catalog(static, catalog) == static
+        assert apply_catalog(static, None) == static
 
 
 class TestCerebrasModelDiscovery:

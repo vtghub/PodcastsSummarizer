@@ -23,6 +23,8 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from worker.providers.llm.model_catalog import PROVIDER_ENV, PROVIDER_LABEL
+
 
 @dataclass(frozen=True)
 class ProviderSlot:
@@ -30,6 +32,8 @@ class ProviderSlot:
     display_name: str
     env_var: str         # presence of this env var means the slot is usable
     build: Callable[[], object]  # returns an instance with a _generate_text(prompt) method
+    provider: str = ""   # catalog identity (see model_catalog.py); empty for Cerebras,
+    model: str = ""      # which is discovered live and not tracked in the catalog
 
 
 def _gemini():
@@ -166,23 +170,79 @@ def _static_prefix_slots() -> list[ProviderSlot]:
     # Order = default priority when no config row overrides it: best quality +
     # most reliable first, interleaved across providers so one provider's rate
     # limit doesn't leave several consecutive rungs dead for the run.
+    from worker.config import settings as s
     return [
-        ProviderSlot("gemini", "Gemini 3.5 Flash", "GEMINI_API_KEY", _gemini),
-        ProviderSlot("groq_gpt_oss_120b", "Groq — GPT-OSS 120B", "GROQ_API_KEY", _groq_primary),
-        ProviderSlot("groq_qwen_27b", "Groq — Qwen3.8 27B", "GROQ_API_KEY", _groq_qwen),
-        ProviderSlot("cohere", "Cohere Command A+", "COHERE_API_KEY", _cohere),
-        ProviderSlot("mistral", "Mistral Small", "MISTRAL_API_KEY", _mistral),
-        ProviderSlot("mistral_ministral", "Mistral — Ministral 14B", "MISTRAL_API_KEY", _mistral_2),
-        ProviderSlot("gemini_flash_lite", "Gemini 3.5 Flash-Lite", "GEMINI_API_KEY", _gemini_lite),
-        ProviderSlot("groq_gpt_oss_20b", "Groq — GPT-OSS 20B", "GROQ_API_KEY", _groq_small),
+        ProviderSlot("gemini", "Gemini 3.5 Flash", "GEMINI_API_KEY", _gemini, "gemini", s.GEMINI_MODEL),
+        ProviderSlot("groq_gpt_oss_120b", "Groq — GPT-OSS 120B", "GROQ_API_KEY", _groq_primary, "groq", s.GROQ_MODEL),
+        ProviderSlot("groq_qwen_27b", "Groq — Qwen3.8 27B", "GROQ_API_KEY", _groq_qwen, "groq", s.GROQ_MODEL_QWEN),
+        ProviderSlot("cohere", "Cohere Command A+", "COHERE_API_KEY", _cohere, "cohere", s.COHERE_MODEL),
+        ProviderSlot("mistral", "Mistral Small", "MISTRAL_API_KEY", _mistral, "mistral", s.MISTRAL_MODEL),
+        ProviderSlot("mistral_ministral", "Mistral — Ministral 14B", "MISTRAL_API_KEY", _mistral_2, "mistral", s.MISTRAL_MODEL_2),
+        ProviderSlot("gemini_flash_lite", "Gemini 3.5 Flash-Lite", "GEMINI_API_KEY", _gemini_lite, "gemini", s.GEMINI_MODEL_LITE),
+        ProviderSlot("groq_gpt_oss_20b", "Groq — GPT-OSS 20B", "GROQ_API_KEY", _groq_small, "groq", s.GROQ_MODEL_SMALL),
     ]
 
 
 def _openrouter_slots() -> list[ProviderSlot]:
     return [
-        ProviderSlot(key, display_name, "OPENROUTER_API_KEY", _make_openrouter(model))
+        ProviderSlot(key, display_name, "OPENROUTER_API_KEY", _make_openrouter(model), "openrouter", model)
         for key, display_name, model in _OPENROUTER_MODELS
     ]
+
+
+def build_model(provider: str, model: str):
+    """An adapter instance for any catalog (provider, model) pair."""
+    if provider == "gemini":
+        from worker.providers.llm.gemini_llm import GeminiLLMProvider
+        return GeminiLLMProvider(model=model)
+    if provider == "groq":
+        from worker.providers.llm.groq_llm import GroqLLMProvider
+        return GroqLLMProvider(model=model)
+    if provider == "mistral":
+        from worker.providers.llm.mistral_llm import MistralLLMProvider
+        return MistralLLMProvider(model=model)
+    if provider == "cohere":
+        from worker.providers.llm.cohere_llm import CohereLLMProvider
+        return CohereLLMProvider(model=model)
+    if provider == "openrouter":
+        from worker.providers.llm.openrouter_llm import OpenRouterLLMProvider
+        return OpenRouterLLMProvider(model=model)
+    raise ValueError(f"Unknown provider {provider!r}")
+
+
+def auto_slot_key(provider: str, model: str) -> str:
+    """Stable llm_provider_config key for an auto-added model (mirrored in llm-model-catalog.ts)."""
+    return f"{provider}_auto_" + re.sub(r"[^a-z0-9]+", "_", model.lower()).strip("_")
+
+
+def apply_catalog(slots: list[ProviderSlot], catalog: list[dict] | None) -> list[ProviderSlot]:
+    """
+    Drops slots whose model the refresh job retired and adds the working models
+    it discovered — after the curated ladder, before trial-credit Cerebras.
+    With no catalog (table missing, local dev) the curated ladder is unchanged.
+    """
+    if not catalog:
+        return slots
+    retired = {(r["provider"], r["model_id"]) for r in catalog if r["status"] == "retired"}
+    kept = [s for s in slots if (s.provider, s.model) not in retired]
+    have = {(s.provider, s.model) for s in slots}
+    added = []
+    for r in sorted(catalog, key=lambda r: (r["provider"], r["model_id"])):
+        pair = (r["provider"], r["model_id"])
+        if r["status"] != "active" or r.get("source") != "discovered" or pair in have:
+            continue
+        provider, model = pair
+        added.append(ProviderSlot(
+            auto_slot_key(provider, model),
+            f"{PROVIDER_LABEL[provider]} — {model} (auto-added)",
+            PROVIDER_ENV[provider],
+            lambda p=provider, m=model: build_model(p, m),
+            provider, model,
+        ))
+    if not kept and not added:
+        return slots  # never let the catalog empty the ladder
+    cerebras_at = next((i for i, s in enumerate(kept) if s.key.startswith("cerebras_")), len(kept))
+    return [*kept[:cerebras_at], *added, *kept[cerebras_at:]]
 
 
 # Static snapshot for callers that just want "the known slots" without
@@ -202,7 +262,7 @@ PROVIDER_SLOTS: list[ProviderSlot] = [
 ]
 
 
-def build_enabled_slots(config: dict[str, dict]) -> list[ProviderSlot]:
+def build_enabled_slots(config: dict[str, dict], catalog: list[dict] | None = None) -> list[ProviderSlot]:
     """
     Resolve the full slot list — static providers plus Cerebras's live-
     discovered catalog (see _discover_cerebras_slots) — against admin-
@@ -211,7 +271,7 @@ def build_enabled_slots(config: dict[str, dict]) -> list[ProviderSlot]:
     the config says. A slot with no config row falls back to enabled=True
     at its position in this run's declared order.
     """
-    declared = [*_static_prefix_slots(), *_openrouter_slots(), *_discover_cerebras_slots()]
+    declared = apply_catalog([*_static_prefix_slots(), *_openrouter_slots(), *_discover_cerebras_slots()], catalog)
 
     def is_enabled(slot: ProviderSlot) -> bool:
         override = config.get(slot.key)

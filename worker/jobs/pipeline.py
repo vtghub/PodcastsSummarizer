@@ -68,7 +68,7 @@ def run_pipeline(
     sources = storage.get_sources(enabled_only=True)
     print(f"[Pipeline] Running for {len(sources)} source(s) | since={since.date()}")
 
-    stats = {"processed": 0, "skipped": 0, "errors": 0, "insights": 0, "deferred": 0}
+    stats = {"processed": 0, "skipped": 0, "errors": 0, "insights": 0, "deferred": 0, "feed_errors": 0, "sources": len(sources)}
     stats_lock = threading.Lock()
     errors: list[str] = []
     errors_lock = threading.Lock()
@@ -133,6 +133,7 @@ def run_pipeline(
                     errors.append(msg)
                 with stats_lock:
                     stats["errors"] += 1
+                    stats["feed_errors"] += 1
 
     # ── Phase 2: process all episodes concurrently ───────────────────────────
     all_work = [
@@ -222,6 +223,37 @@ def run_pipeline(
             print(f"  {e}")
 
     return {**stats, "date": date_str, "errors": errors}
+
+
+# A run with this many failed episodes and nothing to show for it points at
+# something broken (storage, transcription, every LLM) rather than one bad feed.
+_SYSTEMIC_EPISODE_ERRORS = 3
+
+
+def systemic_failure_reason(stats: dict) -> str | None:
+    """
+    Decides whether a pipeline run should be reported as FAILED. Returns the
+    reason, or None for a healthy / partially-successful run.
+
+    Individual episode errors (a blocked audio download, one malformed LLM
+    reply) are normal for third-party feeds, are queued for retry, and must
+    not turn an otherwise good run red — that noise hides real outages.
+    """
+    errors = stats.get("errors") or []
+    if not errors and not stats.get("deferred"):
+        return None
+    sources = stats.get("sources", 0)
+    feed_errors = stats.get("feed_errors", 0)
+    if sources and feed_errors >= sources:
+        return f"every source feed failed to fetch ({feed_errors}/{sources})"
+    if stats.get("insights", 0) > 0:
+        return None
+    if stats.get("deferred", 0) > 0:
+        return f"every LLM provider was exhausted — {stats['deferred']} episode(s) deferred and no insights produced"
+    episode_errors = len(errors) - feed_errors
+    if episode_errors >= _SYSTEMIC_EPISODE_ERRORS:
+        return f"{episode_errors} episodes failed and no insights were produced"
+    return None
 
 
 def run_single_episode(

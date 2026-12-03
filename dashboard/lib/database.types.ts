@@ -272,6 +272,45 @@ export interface Database {
         };
         Relationships: [];
       };
+      llm_model_catalog: {
+        Row: {
+          provider: string;
+          model_id: string;
+          status: string;
+          source: string;
+          consecutive_failures: number;
+          first_seen_at: string;
+          last_checked_at: string | null;
+          last_ok_at: string | null;
+          last_error: string | null;
+          latency_ms: number | null;
+        };
+        Insert: {
+          provider: string;
+          model_id: string;
+          status?: string;
+          source?: string;
+          consecutive_failures?: number;
+          first_seen_at?: string;
+          last_checked_at?: string | null;
+          last_ok_at?: string | null;
+          last_error?: string | null;
+          latency_ms?: number | null;
+        };
+        Update: {
+          provider?: string;
+          model_id?: string;
+          status?: string;
+          source?: string;
+          consecutive_failures?: number;
+          first_seen_at?: string;
+          last_checked_at?: string | null;
+          last_ok_at?: string | null;
+          last_error?: string | null;
+          latency_ms?: number | null;
+        };
+        Relationships: [];
+      };
       episode_notes: {
         Row: {
           id: number;

@@ -43,7 +43,11 @@ jobs:
           cache: "pip"
 
       - name: Install system deps (ffmpeg for Whisper)
-        run: sudo apt-get install -y ffmpeg
+        # apt-get update first: the runner image's package index goes stale, and
+        # installing against it 404s (took ingestion down for a week, Nov 2026).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
 
       - name: Install dependencies
         run: pip install -r requirements.txt
