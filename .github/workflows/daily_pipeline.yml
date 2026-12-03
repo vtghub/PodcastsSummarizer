@@ -45,7 +45,11 @@ jobs:
           cache: "pip"
 
       - name: Install system deps (ffmpeg for Whisper)
-        run: sudo apt-get install -y ffmpeg
+        # apt-get update first: the runner image's package index goes stale, and
+        # installing against it 404s (took ingestion down for a week, Nov 2026).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
@@ -109,8 +113,15 @@ jobs:
               force_email = os.environ.get("FORCE_EMAIL", "false").lower() == "true"
               stats = run_pipeline(since=since, send_email=False, force_email=force_email)
               print(f"Done: {stats}")
-              if stats.get("errors"):
+              # Fail the run only for systemic breakage. A single bad episode is
+              # queued for retry and surfaced as a warning annotation instead.
+              from worker.jobs.pipeline import systemic_failure_reason
+              reason = systemic_failure_reason(stats)
+              if reason:
+                  print(f"::error::{reason}")
                   sys.exit(1)
+              for err in stats.get("errors", []):
+                  print("::warning::" + " ".join(str(err).split())[:300])
           EOF
 
       - name: Upload logs

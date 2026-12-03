@@ -457,6 +457,41 @@ class TestProcessEpisode:
         llm.extract_insights.assert_called_once()
 
 
+class TestSystemicFailureReason:
+    """Only systemic breakage should mark a scheduled pipeline run as failed."""
+
+    def _reason(self, **kw):
+        from worker.jobs.pipeline import systemic_failure_reason
+        base = dict(insights=0, deferred=0, errors=[], sources=20, feed_errors=0)
+        return systemic_failure_reason({**base, **kw})
+
+    def test_clean_run_is_healthy(self):
+        assert self._reason(insights=5) is None
+        assert self._reason() is None  # nothing new to process
+
+    def test_one_bad_episode_does_not_fail_a_productive_run(self):
+        # The real Nov 25 run: 4 insights, one Cloudflare-blocked download
+        assert self._reason(insights=4, errors=["audio download: 403"]) is None
+
+    def test_one_bad_episode_alone_does_not_fail_the_run(self):
+        assert self._reason(errors=["audio download: 403"]) is None
+
+    def test_several_failures_with_nothing_produced_fails(self):
+        assert "3 episodes failed" in self._reason(errors=["a", "b", "c"])
+
+    def test_all_providers_exhausted_with_nothing_produced_fails(self):
+        assert "exhausted" in self._reason(deferred=6, errors=["LLM: all failed"])
+
+    def test_exhaustion_after_some_success_is_not_a_failure(self):
+        assert self._reason(insights=3, deferred=2, errors=["LLM"]) is None
+
+    def test_every_feed_failing_fails(self):
+        assert "every source feed" in self._reason(sources=2, feed_errors=2, errors=["x", "y"])
+
+    def test_some_feeds_failing_is_tolerated(self):
+        assert self._reason(feed_errors=3, errors=["x", "y", "z"]) is None
+
+
 # ── Episode-title variant heuristics ─────────────────────────────────────────
 
 class TestEpisodeFilters:
