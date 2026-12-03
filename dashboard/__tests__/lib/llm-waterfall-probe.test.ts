@@ -4,7 +4,7 @@ vi.mock("@/lib/supabase", () => ({ getSupabaseClient: vi.fn() }));
 
 import { probeLadder } from "@/lib/llm-waterfall";
 
-const ALL_KEYS = ["GEMINI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "COHERE_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY"];
+const ALL_KEYS = ["GEMINI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "COHERE_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"];
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -28,11 +28,11 @@ describe("probeLadder", () => {
     const results = await probeLadder();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(results.length).toBe(12);
+    expect(results.length).toBe(14);
     expect(results.every((r) => r.status === "no_key" && r.latency_ms === null)).toBe(true);
   });
 
-  it("reports the same 12 slots, in ladder order, with Cerebras last", async () => {
+  it("reports the same 14 slots, in ladder order, with Cerebras last", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const keys = (await probeLadder()).map((r) => r.provider_key);
 
@@ -72,6 +72,18 @@ describe("probeLadder", () => {
     // No key → not called, not failed
     expect(byKey.gemini.status).toBe("no_key");
     expect(byKey.cohere.status).toBe("no_key");
+  });
+
+  it("calls Cloudflare only when both the token and the account id are set", async () => {
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "t");
+    const fetchMock = vi.fn(async (_url: string) => json(200, chatOk()));
+    vi.stubGlobal("fetch", fetchMock);
+    const slot = async () => (await probeLadder()).find((r) => r.provider_key === "cloudflare_gpt_oss_120b")!;
+
+    expect((await slot()).status).toBe("no_key");
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acct");
+    expect((await slot()).status).toBe("ok");
+    expect(fetchMock.mock.calls[0][0]).toContain("/accounts/acct/ai/v1/chat/completions");
   });
 
   it("times out a hung provider without blocking the rest", async () => {

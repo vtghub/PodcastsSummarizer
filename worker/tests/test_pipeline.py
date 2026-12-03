@@ -1293,6 +1293,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         with self._no_cerebras_discovery:
             slots = build_enabled_slots({})
         assert [s.key for s in slots] == [s.key for s in PROVIDER_SLOTS]
@@ -1301,6 +1302,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         config = {"gemini": {"enabled": False, "priority": 0}}
         with self._no_cerebras_discovery:
             slots = build_enabled_slots(config)
@@ -1311,6 +1313,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         # Push cohere to the very front
         config = {"cohere": {"enabled": True, "priority": -1}}
         with self._no_cerebras_discovery:
@@ -1339,6 +1342,7 @@ class TestProviderRegistry:
         from worker.providers.llm.provider_registry import build_enabled_slots, PROVIDER_SLOTS
         for slot in PROVIDER_SLOTS:
             monkeypatch.setenv(slot.env_var, "fake-key")
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "fake-account")
         with self._no_cerebras_discovery:
             keys = [s.key for s in build_enabled_slots({})]
         first_cerebras = next(i for i, k in enumerate(keys) if k.startswith("cerebras_"))
@@ -1603,3 +1607,58 @@ class TestCerebrasModelDiscovery:
 
         providers = [s.build() for s in slots]
         assert [p._model for p in providers] == ["model-a", "model-b"]
+
+
+class TestCloudflare:
+    """Workers AI needs two settings, shares one daily allocation, and is never auto-added."""
+
+    def _provider(self, monkeypatch):
+        from worker.providers.llm import cloudflare_llm
+        monkeypatch.setattr(cloudflare_llm, "CLOUDFLARE_API_TOKEN", "fake-token")
+        monkeypatch.setattr(cloudflare_llm, "CLOUDFLARE_ACCOUNT_ID", "fake-account")
+        monkeypatch.setattr(cloudflare_llm.time, "sleep", lambda s: None)
+        return cloudflare_llm, cloudflare_llm.CloudflareLLMProvider(model="@cf/openai/gpt-oss-120b")
+
+    def test_slot_needs_both_token_and_account_id(self, monkeypatch):
+        from worker.providers.llm.provider_registry import PROVIDER_SLOTS
+        slot = next(s for s in PROVIDER_SLOTS if s.key == "cloudflare_gpt_oss_120b")
+        monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "t")
+        monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+        assert not slot.configured
+        monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a")
+        assert slot.configured
+
+    def test_returns_reply_text_and_calls_the_account_url(self, monkeypatch):
+        module, provider = self._provider(monkeypatch)
+        reply = MagicMock(ok=True)
+        reply.json.return_value = {"choices": [{"message": {"content": " hi "}}]}
+        with patch.object(module.requests, "post", return_value=reply) as post:
+            assert provider._generate_text("p") == "hi"
+        assert "/accounts/fake-account/ai/v1/chat/completions" in post.call_args.args[0]
+
+    def test_reply_with_only_reasoning_is_empty(self, monkeypatch):
+        module, provider = self._provider(monkeypatch)
+        reply = MagicMock(ok=True)
+        reply.json.return_value = {"choices": [{"message": {"content": None}}]}
+        with patch.object(module.requests, "post", return_value=reply):
+            assert provider._generate_text("p") == ""
+
+    @pytest.mark.parametrize("body,calls", [
+        ("you have used up your daily free allocation of 10,000 neurons", 1),
+        ("too many requests", 4),
+    ])
+    def test_retries_rate_limits_but_not_a_spent_daily_allocation(self, monkeypatch, body, calls):
+        module, provider = self._provider(monkeypatch)
+        reply = MagicMock(ok=False, status_code=429, text=body)
+        with patch.object(module.requests, "post", return_value=reply) as post:
+            with pytest.raises(RuntimeError, match="429"):
+                provider._generate_text("p")
+        assert post.call_count == calls
+
+    def test_catalog_checks_health_but_never_adds(self):
+        from worker.providers.llm.model_catalog import classify_error, list_models, select_candidates
+        listed = list_models("cloudflare", "unused")
+        assert len(listed) == 2
+        assert select_candidates("cloudflare", listed) == []
+        assert classify_error("Cloudflare/x 400: 5007: No such model x") == "gone"
+

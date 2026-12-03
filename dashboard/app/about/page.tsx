@@ -99,6 +99,8 @@ const aiModels = [
   "Groq — GPT-OSS 120B",
   "Groq — GPT-OSS 20B",
   "Groq — Qwen3.8 27B",
+  "Cloudflare — GPT-OSS 120B",
+  "Cloudflare — GLM 4.7 Flash",
   "Cohere Command A+",
   "Mistral Small",
   "Mistral — Ministral 14B",
