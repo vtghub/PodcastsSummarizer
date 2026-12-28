@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* getDomainColor() (lib/domain-colors.ts) builds these class names at runtime, so
+   Tailwind cannot find them by scanning. Add new domain keys to this list. */
+@source inline("{bg,text,border}-[var(--d-{tech,biz,hlth,fin,lead,soc,game,wx,gen,oth}-{bg,txt,bdr,dot})]");
+
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
