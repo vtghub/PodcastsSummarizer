@@ -1,5 +1,7 @@
 import { getInsightsByDate, getAvailableDates, getUserSubscriptions, getUserTimezone, type Insight } from "@/lib/db";
 import { getUserId, getDisplayName } from "@/lib/auth";
+import { getUserGrouping } from "@/lib/groups-db";
+import { groupItems } from "@/lib/groups";
 import { redirect } from "next/navigation";
 import LocalDateGuard from "@/components/LocalDateGuard";
 import DateNav from "@/components/DateNav";
@@ -57,10 +59,8 @@ export default async function DashboardPage({ searchParams }: Props) {
 
   const isNewUser = !!userId && !dbError && insights.length === 0 && availableDates.length === 0;
 
-  const byDomain = insights.reduce<Record<string, Insight[]>>((acc, ins) => {
-    (acc[ins.domain] ??= []).push(ins);
-    return acc;
-  }, {});
+  const grouping = await getUserGrouping(userId);
+  const groups = groupItems(grouping, insights, (ins) => ({ sourceId: ins.source_id, domain: ins.domain }));
 
   const formattedDate = (() => {
     try { return format(parseISO(selectedDate), "EEEE, MMMM d, yyyy"); }
@@ -132,7 +132,7 @@ export default async function DashboardPage({ searchParams }: Props) {
               />
             )
           ) : (
-            <DomainInsightView key={`${selectedDate}-${domain ?? ""}`} byDomain={byDomain} isAuthed={!!userId} initialDomain={domain} initialInsightId={insight} />
+            <DomainInsightView key={`${selectedDate}-${domain ?? ""}`} groups={groups} isAuthed={!!userId} initialDomain={domain} initialInsightId={insight} />
           )}
         </>
       )}

@@ -2,7 +2,6 @@
 
 import type { Insight } from "@/lib/db";
 import InsightCard from "@/components/InsightCard";
-import { getDomainColor } from "@/lib/domain-colors";
 import { Bookmark } from "lucide-react";
 
 export default function SavedInsightsList({ insights }: { insights: Insight[] }) {
@@ -27,7 +26,6 @@ export default function SavedInsightsList({ insights }: { insights: Insight[] })
         <InsightCard
           key={insight.id}
           insight={insight}
-          domainColor={getDomainColor(insight.domain)}
           isAuthed={true}
         />
       ))}

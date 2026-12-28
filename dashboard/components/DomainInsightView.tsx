@@ -3,29 +3,35 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import type { Insight } from "@/lib/db";
-import { getDomainColor, DOMAINS as DOMAIN_ORDER } from "@/lib/domain-colors";
+import type { GroupDef } from "@/lib/groups";
 import InsightCard from "@/components/InsightCard";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
 interface Props {
-  byDomain: Record<string, Insight[]>;
+  groups: { group: GroupDef; items: Insight[] }[];
   isAuthed: boolean;
   initialDomain?: string;
   initialInsightId?: string;
 }
 
-export default function DomainInsightView({ byDomain, isAuthed, initialDomain, initialInsightId }: Props) {
-  const domains = DOMAIN_ORDER.filter((d) => byDomain[d]);
+export default function DomainInsightView({ groups, isAuthed, initialDomain, initialInsightId }: Props) {
+  // Deep links carry the default domain, but the user may keep that podcast in
+  // another group, so prefer the tab that actually holds the linked insight.
+  const tabFor = (insightId?: string) =>
+    insightId ? groups.find((g) => g.items.some((i) => i.id === insightId))?.group.key : undefined;
   const [selected, setSelected] = useState(
-    initialDomain && domains.includes(initialDomain) ? initialDomain : domains[0]
+    () => tabFor(initialInsightId) ?? groups.find((g) => g.group.key === initialDomain)?.group.key ?? groups[0]?.group.key
   );
   const router = useRouter();
 
-  // Scroll to target insight card on mount — tab is already correct from initialDomain
+  // Scroll to the target insight card on mount (?insight= or #insight-)
   useEffect(() => {
-    if (!initialInsightId) return;
-    const el = document.getElementById(`insight-${initialInsightId}`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const id = initialInsightId ?? window.location.hash?.replace("#insight-", "");
+    if (!id) return;
+    const tab = tabFor(id);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the hash is only known on the client
+    if (tab) setSelected(tab);
+    setTimeout(() => document.getElementById(`insight-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -50,44 +56,44 @@ export default function DomainInsightView({ byDomain, isAuthed, initialDomain, i
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const insights = byDomain[selected] ?? [];
-  const color = getDomainColor(selected);
+  const active = groups.find((g) => g.group.key === selected) ?? groups[0];
+  if (!active) return null;
+  const insights = active.items;
+  const dk = active.group.color;
 
   return (
     <div>
-      {/* Domain tabs */}
+      {/* Group tabs */}
       <div className="flex gap-2 mb-6 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0 no-scrollbar">
-        {domains.map((domain) => {
-          const c = getDomainColor(domain);
-          const active = domain === selected;
+        {groups.map(({ group, items }) => {
+          const isActive = group.key === active.group.key;
           return (
             <button
-              key={domain}
-              onClick={() => setSelected(domain)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-all flex-shrink-0 ${
-                active ? `${c.bg} ${c.text} ${c.border} shadow-sm` : "opacity-50 hover:opacity-80"
+              key={group.key}
+              onClick={() => setSelected(group.key)}
+              aria-pressed={isActive}
+              className={`flex items-center gap-2 px-3.5 py-2 sm:py-1.5 rounded-full text-xs font-medium border transition-colors flex-shrink-0 whitespace-nowrap ${
+                isActive ? "shadow-sm" : "hover:opacity-70"
               }`}
               style={
-                active
-                  ? {}
-                  : { background: "var(--bg-elevated)", borderColor: "var(--bdr)", color: "var(--txt-3)" }
+                isActive
+                  ? { background: `var(--d-${group.color}-bg)`, borderColor: `var(--d-${group.color}-bdr)`, color: `var(--d-${group.color}-txt)` }
+                  : { background: "var(--bg-surface)", borderColor: "var(--bdr)", color: "var(--txt-2)" }
               }
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
-              {domain}
-              <span className={active ? "opacity-70" : "opacity-50"}>
-                ({byDomain[domain].length})
-              </span>
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: `var(--d-${group.color}-dot)` }} />
+              {group.name}
+              <span className="tabular-nums opacity-60">{items.length}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Active domain heading */}
+      {/* Active group heading */}
       <div className="flex items-center gap-3 mb-5">
-        <span className={`w-2.5 h-2.5 rounded-full ${color.dot}`} />
-        <h2 className={`text-sm font-bold uppercase tracking-widest ${color.text}`}>
-          {selected}
+        <span className="w-2.5 h-2.5 rounded-full" style={{ background: `var(--d-${dk}-dot)` }} />
+        <h2 className="text-sm font-bold uppercase tracking-widest" style={{ color: `var(--d-${dk}-txt)` }}>
+          {active.group.name}
         </h2>
         <div className="flex-1 h-px" style={{ background: "var(--bdr)" }} />
         <span className="text-xs" style={{ color: "var(--txt-4)" }}>
@@ -98,7 +104,7 @@ export default function DomainInsightView({ byDomain, isAuthed, initialDomain, i
       {/* Cards */}
       <div className="grid gap-5 lg:grid-cols-2">
         {insights.map((insight) => (
-          <InsightCard key={insight.id} insight={insight} domainColor={color} isAuthed={isAuthed} />
+          <InsightCard key={insight.id} insight={insight} colorKey={dk} isAuthed={isAuthed} />
         ))}
       </div>
     </div>

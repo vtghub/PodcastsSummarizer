@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import { getInsightById } from "@/lib/db";
 import { getUserId } from "@/lib/auth";
-import { getDomainColor } from "@/lib/domain-colors";
 import InsightCard from "@/components/InsightCard";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
@@ -16,7 +15,6 @@ export default async function InsightDetailPage({ params }: Props) {
 
   if (!insight) notFound();
 
-  const domainColor = getDomainColor(insight.domain);
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -37,7 +35,6 @@ export default async function InsightDetailPage({ params }: Props) {
 
       <InsightCard
         insight={insight}
-        domainColor={domainColor}
         isAuthed={!!userId}
         defaultExpanded
       />
