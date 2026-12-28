@@ -13,6 +13,10 @@ const DOMAIN_KEY: Record<string, string> = {
 
 export const DOMAINS = Object.keys(DOMAIN_KEY);
 
+export function domainColorKey(domain: string): string {
+  return DOMAIN_KEY[domain] ?? "oth";
+}
+
 export function getDomainColor(domain: string) {
   const k = DOMAIN_KEY[domain] ?? "oth";
   return {

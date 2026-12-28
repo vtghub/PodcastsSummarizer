@@ -15,7 +15,8 @@ import NotesPanel from "@/components/NotesPanel";
 
 interface Props {
   insight: Insight;
-  domainColor: { bg: string; text: string; border: string; dot: string };
+  /** The user's group colour, when it differs from the insight's default domain. */
+  colorKey?: string;
   isAuthed: boolean;
   /** Start with every section open (used on the single-insight page). */
   defaultExpanded?: boolean;
@@ -147,13 +148,13 @@ function buildCopyPlain(insight: Insight, shareUrl: string): string {
   return lines.join("\n");
 }
 
-export default function InsightCard({ insight, domainColor, isAuthed, defaultExpanded = false }: Props) {
+export default function InsightCard({ insight, colorKey, isAuthed, defaultExpanded = false }: Props) {
   const router = useRouter();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const { enabled: ttsEnabled } = useTTS();
   const speechText = useMemo(() => buildSpeechText(insight), [insight]);
   const { speaking, speak } = useSpeech(speechText);
-  const dk = domainColorKey(insight.domain ?? "");
+  const dk = colorKey ?? domainColorKey(insight.domain ?? "");
 
   // ── Dictionary lookup ───────────────────────────────────────────────────────
   // Double-click any word to look it up always works; the toggle additionally
@@ -412,7 +413,7 @@ export default function InsightCard({ insight, domainColor, isAuthed, defaultExp
         <div className="flex items-start justify-between gap-3 mb-2.5">
           <div className="min-w-0 flex-1">
             {insight.source_name && (
-              <p className={`text-xs font-bold uppercase tracking-widest mb-1 ${domainColor.text}`}>
+              <p className="text-xs font-bold uppercase tracking-widest mb-1" style={{ color: `var(--d-${dk}-txt)` }}>
                 {insight.source_name}
               </p>
             )}
@@ -504,8 +505,8 @@ export default function InsightCard({ insight, domainColor, isAuthed, defaultExp
         <>
           {insight.key_quotes.length > 0 && (
             <div
-              className={`mx-4 mb-3 rounded-xl border-l-2 px-4 py-3 ${domainColor.border}`}
-              style={{ background: "var(--bg-quote)" }}
+              className="mx-4 mb-3 rounded-xl border-l-2 px-4 py-3"
+              style={{ background: "var(--bg-quote)", borderLeftColor: `var(--d-${dk}-bdr)` }}
             >
               <p className="text-xs font-bold uppercase tracking-widest mb-2 flex items-center gap-1.5" style={{ color: "var(--txt-4)" }}>
                 <Quote className="w-3 h-3" /> Quotes

@@ -9,12 +9,19 @@ vi.mock("@/components/InsightCard", () => ({
   ),
 }));
 
-import DomainInsightView from "@/components/DomainInsightView";
+// Realtime subscription needs no real client in tests
+vi.mock("@/lib/supabase-browser", () => {
+  const channel = { on: () => channel, subscribe: () => channel };
+  return { getSupabaseBrowserClient: () => ({ channel: () => channel, removeChannel: () => {} }) };
+});
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
-function buildByDomain(domains: string[]) {
-  return Object.fromEntries(
-    domains.map((d, i) => [d, [makeInsight({ id: `ins-${i}`, domain: d })]])
-  );
+import DomainInsightView from "@/components/DomainInsightView";
+import { EMPTY_GROUPING, groupItems, type Grouping } from "@/lib/groups";
+
+function buildGroups(domains: string[], grouping: Grouping = EMPTY_GROUPING) {
+  const insights = domains.map((d, i) => makeInsight({ id: `ins-${i}`, domain: d, source_id: `src-${i}` }));
+  return groupItems(grouping, insights, (ins) => ({ sourceId: ins.source_id, domain: ins.domain }));
 }
 
 beforeEach(() => {
@@ -24,8 +31,8 @@ beforeEach(() => {
 
 describe("DomainInsightView — initial domain selection", () => {
   it("selects the first domain with content by default", () => {
-    const byDomain = buildByDomain(["Technology & AI", "Business & Startups"]);
-    render(<DomainInsightView byDomain={byDomain} isAuthed={false} />);
+    const groups = buildGroups(["Technology & AI", "Business & Startups"]);
+    render(<DomainInsightView groups={groups} isAuthed={false} />);
 
     const techTab = screen.getByRole("button", { name: /Technology & AI/i });
     const bizTab  = screen.getByRole("button", { name: /Business & Startups/i });
@@ -36,8 +43,8 @@ describe("DomainInsightView — initial domain selection", () => {
   });
 
   it("does NOT default to Business & Startups when Technology & AI comes first", () => {
-    const byDomain = buildByDomain(["Technology & AI", "Business & Startups"]);
-    render(<DomainInsightView byDomain={byDomain} isAuthed={false} />);
+    const groups = buildGroups(["Technology & AI", "Business & Startups"]);
+    render(<DomainInsightView groups={groups} isAuthed={false} />);
 
     // Only the Technology & AI card should be visible
     expect(screen.getByTestId("card-ins-0")).toBeInTheDocument();
@@ -45,19 +52,15 @@ describe("DomainInsightView — initial domain selection", () => {
   });
 
   it("selects first available domain even when Business & Startups is the only option", () => {
-    const byDomain = buildByDomain(["Business & Startups"]);
-    render(<DomainInsightView byDomain={byDomain} isAuthed={false} />);
+    const groups = buildGroups(["Business & Startups"]);
+    render(<DomainInsightView groups={groups} isAuthed={false} />);
 
     expect(screen.getByTestId("card-ins-0")).toBeInTheDocument();
   });
 
   it("applies the ?domain= URL param to override the initial selection", () => {
-    vi.stubGlobal("location", {
-      search: "?domain=Business+%26+Startups",
-      hash: "",
-    });
-    const byDomain = buildByDomain(["Technology & AI", "Business & Startups"]);
-    render(<DomainInsightView byDomain={byDomain} isAuthed={false} />);
+    const groups = buildGroups(["Technology & AI", "Business & Startups"]);
+    render(<DomainInsightView groups={groups} isAuthed={false} initialDomain="Business & Startups" />);
 
     // After mount effect runs, Business & Startups card should be shown
     expect(screen.getByTestId("card-ins-1")).toBeInTheDocument();
@@ -66,8 +69,8 @@ describe("DomainInsightView — initial domain selection", () => {
 
 describe("DomainInsightView — tab switching", () => {
   it("shows the correct cards when a different tab is clicked", () => {
-    const byDomain = buildByDomain(["Technology & AI", "Business & Startups"]);
-    render(<DomainInsightView byDomain={byDomain} isAuthed={false} />);
+    const groups = buildGroups(["Technology & AI", "Business & Startups"]);
+    render(<DomainInsightView groups={groups} isAuthed={false} />);
 
     // Initially Technology & AI
     expect(screen.getByTestId("card-ins-0")).toBeInTheDocument();
@@ -82,11 +85,28 @@ describe("DomainInsightView — tab switching", () => {
 
   it("renders a tab button for each domain", () => {
     const domains = ["Technology & AI", "Health & Science", "Society & Culture"];
-    const byDomain = buildByDomain(domains);
-    render(<DomainInsightView byDomain={byDomain} isAuthed={false} />);
+    const groups = buildGroups(domains);
+    render(<DomainInsightView groups={groups} isAuthed={false} />);
 
     domains.forEach((d) => {
       expect(screen.getByRole("button", { name: new RegExp(d.replace("&", "\\&"), "i") })).toBeInTheDocument();
     });
+  });
+});
+
+describe("DomainInsightView — personal groups", () => {
+  const grouping: Grouping = {
+    groups: [{ id: "g1", name: "Commute", color: "wx", base_domain: null }],
+    assignments: [{ source_id: "src-1", group_id: "g1", domain: null }],
+  };
+
+  it("shows a custom group tab and opens the tab holding the linked insight", () => {
+    const groups = buildGroups(["Technology & AI", "Business & Startups"], grouping);
+    render(
+      <DomainInsightView groups={groups} isAuthed initialDomain="Business & Startups" initialInsightId="ins-1" />
+    );
+
+    expect(screen.getByRole("button", { name: /Commute/ })).toBeInTheDocument();
+    expect(screen.getByTestId("card-ins-1")).toBeInTheDocument();
   });
 });

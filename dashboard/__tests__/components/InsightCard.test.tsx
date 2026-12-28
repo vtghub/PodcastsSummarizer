@@ -20,16 +20,13 @@ vi.stubGlobal("fetch", fetchMock);
 vi.stubGlobal("location", { origin: "http://localhost", search: "", hash: "" });
 
 import InsightCard from "@/components/InsightCard";
-import { getDomainColor } from "@/lib/domain-colors";
-
-const domainColor = getDomainColor("Technology & AI");
 
 /** Renders the card and waits for the async useEffect fetch to settle. */
 async function renderCard(overrides = {}, isAuthed = false) {
   let result: ReturnType<typeof render>;
   await act(async () => {
     result = render(
-      <InsightCard insight={makeInsight(overrides)} domainColor={domainColor} isAuthed={isAuthed} />
+      <InsightCard insight={makeInsight(overrides)} isAuthed={isAuthed} />
     );
   });
   return result!;
@@ -96,7 +93,7 @@ describe("InsightCard — engagement counts", () => {
     // Block the fetch so counts stay null
     vi.mocked(fetchMock).mockImplementationOnce(() => new Promise(() => {}));
     await act(async () => {
-      render(<InsightCard insight={makeInsight()} domainColor={domainColor} isAuthed={false} />);
+      render(<InsightCard insight={makeInsight()} isAuthed={false} />);
     });
     // The — span (opacity 0.35) should be present — check via opacity style
     const placeholder = document.querySelector("[style*='opacity']");
@@ -119,7 +116,7 @@ describe("InsightCard — copy button", () => {
       Promise.resolve({ json: () => Promise.resolve(engagementData) })
     );
     await act(async () => {
-      render(<InsightCard insight={makeInsight()} domainColor={domainColor} isAuthed={false} />);
+      render(<InsightCard insight={makeInsight()} isAuthed={false} />);
       await Promise.resolve(); // flush microtasks
     });
     await act(async () => {
@@ -137,7 +134,7 @@ describe("InsightCard — copy button", () => {
       Promise.resolve({ json: () => Promise.resolve(engagementData) })
     );
     await act(async () => {
-      render(<InsightCard insight={makeInsight()} domainColor={domainColor} isAuthed={false} />);
+      render(<InsightCard insight={makeInsight()} isAuthed={false} />);
       await Promise.resolve();
     });
     await act(async () => {
