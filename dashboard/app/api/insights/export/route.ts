@@ -85,6 +85,8 @@ const DOMAIN_COLOR: Record<string, string> = {
   "Finance & Investing":       "f59e0b",
   "Leadership & Productivity": "8b5cf6",
   "Society & Culture":         "ef4444",
+  "Gaming": "d946ef",
+  "Weather": "0ea5e9",
   "General":                   "6b7280",
   "Other":                     "6b7280",
 };

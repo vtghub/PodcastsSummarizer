@@ -62,6 +62,18 @@ _DOMAIN_PROMPTS: dict[str, str] = {
         "Senate, electoral college, ESG, DEI, social media, misinformation, "
         "democracy, civil rights, climate change, immigration, inequality."
     ),
+    "Gaming": (
+        "This is a video games and gaming industry podcast. "
+        "Key terms: PlayStation, Xbox, Nintendo Switch, Steam, Valve, "
+        "Unreal Engine, Unity, esports, RPG, FPS, MMO, roguelike, indie game, "
+        "DLC, frame rate, ray tracing, Game Pass, live service, speedrun."
+    ),
+    "Weather": (
+        "This is a weather and meteorology podcast. "
+        "Key terms: forecast, National Weather Service, NOAA, ECMWF, GFS, "
+        "radar, hurricane, tropical storm, tornado, supercell, jet stream, "
+        "polar vortex, El Niño, La Niña, dew point, barometric pressure."
+    ),
     "General": _PROMPT_GENERAL,
     "Other": _PROMPT_GENERAL,
 }
