@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { DOMAINS, getDomainColor } from "@/lib/domain-colors";
 
 describe("DOMAINS", () => {
-  it("contains exactly 7 entries (6 named + Other)", () => {
-    expect(DOMAINS).toHaveLength(7);
+  it("contains exactly 10 entries (9 named + Other)", () => {
+    expect(DOMAINS).toHaveLength(10);
   });
 
   it("lists Technology & AI first", () => {
@@ -18,6 +18,9 @@ describe("DOMAINS", () => {
       "Finance & Investing",
       "Leadership & Productivity",
       "Society & Culture",
+      "Gaming",
+      "Weather",
+      "General",
       "Other",
     ];
     expect(DOMAINS).toEqual(expected);

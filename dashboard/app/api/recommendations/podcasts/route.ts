@@ -10,6 +10,8 @@ const DOMAIN_KEYWORDS: Record<string, string> = {
   "Finance & Investing": "finance investing personal finance",
   "Leadership & Productivity": "leadership productivity self improvement",
   "Society & Culture": "society culture news commentary",
+  "Gaming": "video games gaming industry",
+  "Weather": "weather climate meteorology",
   "General": "top podcasts general",
   "Other": "podcast",
 };

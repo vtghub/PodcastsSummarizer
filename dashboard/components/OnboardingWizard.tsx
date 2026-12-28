@@ -13,6 +13,8 @@ const DOMAINS = [
   "Finance & Investing",
   "Leadership & Productivity",
   "Society & Culture",
+  "Gaming",
+  "Weather",
   "General",
   "Other",
 ];
@@ -24,6 +26,8 @@ const DOMAIN_EMOJI: Record<string, string> = {
   "Finance & Investing": "📈",
   "Leadership & Productivity": "🏆",
   "Society & Culture": "🌍",
+  "Gaming": "🎮",
+  "Weather": "🌦",
   "General": "🎙",
   "Other": "✨",
 };

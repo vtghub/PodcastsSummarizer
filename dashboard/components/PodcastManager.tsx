@@ -18,6 +18,8 @@ const DOMAIN_KEY: Record<string, string> = {
   "Finance & Investing":       "fin",
   "Leadership & Productivity": "lead",
   "Society & Culture":         "soc",
+  "Gaming": "game",
+  "Weather": "wx",
   "General":                   "gen",
   "Other":                     "oth",
 };

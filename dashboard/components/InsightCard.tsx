@@ -78,6 +78,8 @@ function domainColorKey(domain: string): string {
     "Finance & Investing": "fin",
     "Leadership & Productivity": "lead",
     "Society & Culture": "soc",
+    "Gaming": "game",
+    "Weather": "wx",
   };
   return map[domain] ?? "oth";
 }
