@@ -354,6 +354,20 @@ erDiagram
         uuid user_id FK
         timestamptz created_at
     }
+    user_groups {
+        uuid id PK
+        uuid user_id FK
+        text name
+        text color
+        text base_domain
+        timestamptz created_at
+    }
+    user_source_groups {
+        uuid user_id PK
+        text source_id PK
+        uuid group_id FK
+        text domain
+    }
     episode_notes {
         bigint id PK
         text episode_id FK
@@ -437,6 +451,8 @@ erDiagram
     episodes ||--o| insights : "has"
     episodes ||--o| episode_queue : "queued in"
     episodes ||--o{ episode_notes : "noted by"
+    user_groups ||--o{ user_source_groups : "holds"
+    sources ||--o{ user_source_groups : "grouped as"
     insights ||--o{ insight_views : "tracked by"
     insights ||--o{ insight_reactions : "reacted to"
     insights ||--o{ insight_bookmarks : "bookmarked by"

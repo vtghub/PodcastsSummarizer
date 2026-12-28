@@ -1578,3 +1578,23 @@ sequenceDiagram
 
 The next pipeline run, Ask AI question and `/admin/llm-providers` load all read the updated catalog.
 
+
+---
+
+## 34. Personal Podcast Groups
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant PAGE as /podcasts or /dashboard
+    participant API as /api/groups
+    participant DB as Supabase
+
+    B->>PAGE: navigate
+    PAGE->>DB: user_groups + user_source_groups (by user_id)
+    Note right of PAGE: group = own assignment, else sources.domain<br/>guests or missing tables → default groups
+    PAGE->>B: tabs with the user's names and colours
+    B->>API: POST (new group or rename built-in) · PATCH/DELETE /[id]
+    B->>API: PUT /assignments {sourceId, groupKey}
+    API->>DB: write rows scoped to the signed-in user
+```
