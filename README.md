@@ -111,7 +111,8 @@ PodcastsSummarizer/
 │       ├── 022_dictionary_entries.sql # dictionary_entries table — English word lookup (seeded from WordNet, worker/jobs/seed_dictionary.py); public-readable RLS
 │       ├── 023_weekly_recommendations_toggle.sql # weekly_recommendations_enabled BOOLEAN (default TRUE) on user_profiles — admin-controlled, independent of digest_enabled
 │       ├── 024_episode_notes.sql    # episode_notes table (keyed on episode_id, not insight_id) with RLS (per-user SELECT/INSERT/UPDATE/DELETE) — private multi-note-per-episode annotations
-│       └── 025_llm_model_catalog.sql  # llm_model_catalog (provider, model_id, status, source, failure/health columns) — service-role only
+│       ├── 025_llm_model_catalog.sql  # llm_model_catalog (provider, model_id, status, source, failure/health columns) — service-role only
+│       └── 026_user_groups.sql      # user_groups + user_source_groups — personal podcast groups (per-user RLS)
 │
 ├── dashboard/                       # Next.js 15 web dashboard
 │   ├── app/
@@ -156,6 +157,7 @@ PodcastsSummarizer/
 │   │       ├── insights/[id]/react/ # GET counts+mine · POST toggle like/dislike
 │   │       ├── insights/[id]/comments/ # GET list · POST add comment
 │   │       ├── episodes/[id]/notes/ # GET list caller's notes for this episode · POST add a note (authed; 401 otherwise)
+│   │       ├── groups/              # POST create or rename · [id] PATCH/DELETE · assignments PUT (authed)
 │   │       ├── episode-notes/[id]/  # PATCH edit note body (debounced autosave) · DELETE — both ownership-checked (authed)
 │   │       ├── insights/export/     # GET ?format=csv|word|json|pdf&date=YYYY-MM-DD — download insights for a date (authed)
 │   │       ├── insights/search/     # GET ?q= — full-text websearch across summary, key_points, quotes, tags; optional ?domain= ?from= ?to= filters
@@ -184,6 +186,7 @@ PodcastsSummarizer/
 │   │   ├── DomainInsightView.tsx    # Domain tab filter (client) + Supabase Realtime subscription (auto-refresh on new insights)
 │   │   ├── PodcastManager.tsx       # Catalog — All/Subscribed switch, domain tabs, initials-tile cards; optimistic subscribe toggles (revert + toast on failure); admin reclassify
 │   │   ├── ProfileForm.tsx          # Profile layout: display-name card, Email Digest beside Weekly Recommendations + Episode Digest, on/off switches in card headers, send time next to timezone, per-domain filter chips, send/preview footers, sticky save bar with unsaved-changes state
+│   │   ├── GroupManager.tsx         # Manage groups dialog — create, rename, recolour, delete/reset personal groups
 │   │   ├── OnboardingWizard.tsx     # 3-step onboarding: domain picker → catalog + iTunes recommendations → subscribe & finish
 │   │   ├── WelcomeOnboarding.tsx    # Fallback first-run card shown on dashboard if user skips onboarding — 3-step guide + CTA to /onboarding
 │   │   ├── AdminUsersManager.tsx    # Client component for /admin/users — search, grant/revoke admin, enable/disable email digest (digest_enabled toggle), subscribe/unsubscribe from Weekly Recommendations (weekly_recommendations_enabled toggle), reset onboarding, cascade-delete (self-delete and self-demote blocked); each row collapsible (default collapsed) showing domain badges + per-domain channel names; expanding lazy-loads a "Manage subscriptions" panel to subscribe/unsubscribe the user to/from any catalog podcast; live updates via Supabase Realtime on user_profiles INSERT/DELETE (no polling) + manual Refresh button
@@ -202,7 +205,8 @@ PodcastsSummarizer/
 │   │   ├── auth.ts                  # React-cached getUser(), getUserId(), isAdmin(), getDisplayName()
 │   │   ├── analytics.ts             # getAnalytics(userId) — aggregates totals, insights-per-day, domain stats, top insights from subscribed sources
 │   │   ├── db.ts                    # Supabase / SQLite queries; unstable_cache for public views
-│   │   ├── domain-colors.ts         # Canonical DOMAINS order + per-domain Tailwind colour tokens (shared by Dashboard and My Podcasts)
+│   │   ├── domain-colors.ts         # Canonical DOMAINS order + per-domain Tailwind colour tokens (classes are safelisted in globals.css)
+│   │   ├── groups.ts / groups-db.ts # Personal groups: resolution logic (assignment, else default domain) and per-user storage
 │   │   ├── email.ts                 # nodemailer Gmail SMTP sender + renderers: daily digest, weekly summary digest and weekly recommendations (the last two mirror worker/providers/email/gmail_smtp.py — change both)
 │   │   ├── profile-email.ts         # Builds the content behind the Profile page's send/preview buttons (daily vs previous-7-days window, domain filter)
 │   │   ├── recommendations.ts       # computeWeeklyRecommendations() — shared by /api/recommendations and the Profile buttons
@@ -261,7 +265,7 @@ episodes (keyed independently of insights — an episode can exist with zero ins
 - **Guests**: see all public insights (unfiltered preview); views are tracked anonymously
 - **Signed-in users**: see only insights from their subscribed sources; can like, dislike, comment, and keep private notes on any episode
 - **Admins** (`is_admin=TRUE`): full catalog management (add/enable/disable/delete sources); `/admin/users` page for listing users, granting/revoking admin, resetting onboarding, subscribing/unsubscribing any user to/from any podcast, enabling/disabling any user's email digest (`digest_enabled`, daily or weekly per their own frequency setting), subscribing/unsubscribing any user to/from the Weekly Recommendations email (independent of their digest setting), and cascade-deleting a user (`auth.admin.deleteUser` removes `auth.users` and every `ON DELETE CASCADE` row across `user_profiles`, `user_subscriptions`, `insight_bookmarks`, `insight_reactions`, `insight_comments`, `comment_reactions`, `episode_notes` in one call — the safe way to fully remove a user, vs. manually deleting rows from individual tables)
-- **RLS**: `user_profiles`, `user_subscriptions`, `sources`, `insight_reactions`, `insight_bookmarks`, `insight_comments`, `comment_reactions`, `episode_notes` all have row-level security; `insights` and `insight_views` are public-readable; `insight_views` additionally allows authenticated users to delete their own rows (Mark as Unread); migration 016 adds `is_admin_user()` (SECURITY DEFINER) and a `profiles_admin_select_all` policy so admins can read every `user_profiles` row (previously self-only) — required for the Manage Users page and its live Realtime updates; migration 016 also adds `user_profiles` to the `supabase_realtime` publication; `episode_notes` (migration 024) is the only engagement table with an UPDATE policy alongside SELECT/INSERT/DELETE, since notes are edited in place
+- **RLS**: `user_profiles`, `user_subscriptions`, `sources`, `insight_reactions`, `insight_bookmarks`, `insight_comments`, `comment_reactions`, `episode_notes`, `user_groups`, `user_source_groups` all have row-level security; `insights` and `insight_views` are public-readable; `insight_views` additionally allows authenticated users to delete their own rows (Mark as Unread); migration 016 adds `is_admin_user()` (SECURITY DEFINER) and a `profiles_admin_select_all` policy so admins can read every `user_profiles` row (previously self-only) — required for the Manage Users page and its live Realtime updates; migration 016 also adds `user_profiles` to the `supabase_realtime` publication; `episode_notes` (migration 024) is the only engagement table with an UPDATE policy alongside SELECT/INSERT/DELETE, since notes are edited in place
 
 ---
 
@@ -391,6 +395,7 @@ npm run dev      # http://localhost:3000
 | **Calendar Date Picker** | Month calendar replaces the date dropdown — available dates marked with an accent dot, selected date shown as filled circle, today highlighted with an outline ring; all available dates prefetched for instant navigation; **mobile**: compact centred floating card (`min(320px, 100vw-32px)`), dimmed backdrop closes on tap, × button, 36px cells — no longer occupies full screen; **desktop**: right-aligned popover |
 | **Read Aloud** | Per-card TTS via Web Speech API; global toggle in navbar |
 | **Themes** | 5 built-in themes: **Parchment** (warm light), **Midnight** (deep blue slate), **Aurora** (ocean depths), **Cosmos** (violet nebula), **Forest** (deep emerald); compact swatch-grid picker (~196 px) — header shows "THEME / &lt;name&gt;" with the name updating live on hover; five 3-stripe colour chips (bg · mid · accent) in a single row; active chip glows in its accent colour |
+| **Personal Groups** | Signed-in users create their own groups, rename or recolour built-in ones and move podcasts between them; only they see the changes. Used on My Podcasts and the Dashboard — emails, search, exports, analytics and Profile digest choices still use the default names. Needs migration 026 |
 | **My Podcasts** | Catalog visible to all visitors (public read-only); subscribe/unsubscribe requires sign-in; grouped by domain tabs (same canonical order as the Dashboard — Technology & AI, Business & Startups, etc., including Gaming and Weather); signed-in users get an **All / Subscribed** switch; cards show a domain-tinted initials tile and a Subscribe / Subscribed button; **catalog-wide search box filters podcasts across all domains at once** (replaces the domain tabs with grouped, matched results while a query is active); domain strip is a horizontally-scrollable single row on mobile (swipe to reveal all domains); subscribed cards show an accent-coloured border + soft ring shadow, unsubscribed cards are borderless; admin controls for catalog management (add, delete, enable/disable, reclassify domain); domain reclassification uses an optimistic inline select — card moves to the new domain tab immediately and **reverts with a toast notification on API failure**; "Add Podcast" dialog has its own iTunes-powered search-as-you-type dropdown for finding a feed to add |
 | **Search** | Full-text search across all insight summaries, key points, quotes, and action items; triggered via Search button in the navbar or `Cmd/Ctrl+K`; opens a fixed overlay with a debounced input (300ms), domain-colour-badged results, episode title and date, and click-to-navigate deep links that land on the exact insight card; **filter bar** below the input: domain chips (abbreviated labels, accent-coloured when active, toggle off on second click) + `from` / `to` date pickers; Clear button appears when any filter is active; all filters reset on overlay close; re-search fires on any filter change |
 | **Onboarding Wizard** | New signed-in users are automatically redirected to `/onboarding` where they pick interest domains (Technology & AI, Business, etc.), browse catalog podcasts and iTunes suggestions for those domains, and subscribe before reaching the dashboard; `WelcomeOnboarding` card shown as fallback if user reaches dashboard with 0 subscriptions |
@@ -451,7 +456,7 @@ npm run test:watch  # watch mode (development)
 
 | Layer | Files | What's tested |
 |---|---|---|
-| **lib** | `domain-colors`, `llm-model-catalog`, `llm-waterfall-probe`, `profile-email` | DOMAINS order and colour mapping, model catalog merge, provider probing, Profile send/preview content |
+| **lib** | `groups`, `domain-colour-classes`, `domain-colors`, `llm-model-catalog`, `llm-waterfall-probe`, `profile-email` | DOMAINS order and colour mapping, model catalog merge, provider probing, Profile send/preview content |
 | **API routes** | `engagement`, `react`, `comments` | Auth gating, count tallying, reaction toggle, dedup guard, validation, CRUD |
 | **Components** | `DomainInsightView`, `InsightCard` | Domain tab default, `?domain=` deep-link, tab switching, rendering, copy button, engagement state |
 | **Contexts** | `ThemeContext`, `TTSContext` | CSS variable application, localStorage persist/restore, toggle behaviour |
