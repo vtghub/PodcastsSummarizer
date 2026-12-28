@@ -4,25 +4,14 @@ import { useState, useTransition, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   Rss, Video, Plus, Trash2, PowerOff, Power, X, Loader2,
-  Lock, Search, Tag, Check,
+  Lock, Search, Tag, Check, Settings2,
 } from "lucide-react";
 import type { Source, PlatformLinks } from "@/lib/db";
 import type { PodcastSearchResult } from "@/app/api/podcasts/search/route";
 import { DOMAINS as DOMAIN_ORDER } from "@/lib/domain-colors";
+import { EMPTY_GROUPING, groupItems, groupKeyFor, listGroups, type GroupDef, type Grouping } from "@/lib/groups";
+import GroupManager from "@/components/GroupManager";
 
-
-const DOMAIN_KEY: Record<string, string> = {
-  "Technology & AI":           "tech",
-  "Business & Startups":       "biz",
-  "Health & Science":          "hlth",
-  "Finance & Investing":       "fin",
-  "Leadership & Productivity": "lead",
-  "Society & Culture":         "soc",
-  "Gaming": "game",
-  "Weather": "wx",
-  "General":                   "gen",
-  "Other":                     "oth",
-};
 
 type FormState = { name: string; url: string; source_type: "rss" | "youtube"; domain: string };
 const EMPTY_FORM: FormState = { name: "", url: "", source_type: "rss", domain: "Technology & AI" };
@@ -32,9 +21,16 @@ interface Props {
   subscribedIds: string[];
   isAuthed: boolean;
   isAdmin: boolean;
+  /** The user's personal groups; `available` is false for guests or before migration 026. */
+  grouping?: Grouping & { available: boolean };
 }
 
-export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdmin }: Props) {
+const NO_GROUPING = { ...EMPTY_GROUPING, available: false };
+
+export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdmin, grouping: initialGrouping = NO_GROUPING }: Props) {
+  const canGroup = initialGrouping.available;
+  const [grouping, setGrouping] = useState<Grouping>(initialGrouping);
+  const [showGroups, setShowGroups] = useState(false);
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [showAdd, setShowAdd] = useState(false);
@@ -187,6 +183,28 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
     }
   }
 
+  async function handleAssign(source: Source, groupKey: string) {
+    const previous = grouping.assignments.find((a) => a.source_id === source.id);
+    const others = grouping.assignments.filter((a) => a.source_id !== source.id);
+    const isDefault = groupKey === source.domain;
+    const isDomain = DOMAIN_ORDER.includes(groupKey);
+    const next = isDefault
+      ? others
+      : [...others, { source_id: source.id, group_id: isDomain ? null : groupKey, domain: isDomain ? groupKey : null }];
+    setGrouping((g) => ({ ...g, assignments: next }));
+    try {
+      const res = await fetch("/api/groups/assignments", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceId: source.id, groupKey: isDefault ? null : groupKey }),
+      });
+      if (!res.ok) throw new Error("assignment failed");
+    } catch {
+      setGrouping((g) => ({ ...g, assignments: previous ? [...others, previous] : others }));
+      showToast("Couldn't move that podcast. Please try again.");
+    }
+  }
+
   async function handleClassify(source: Source, newDomain: string) {
     if (newDomain === source.domain) return;
     setLocalSources((prev) =>
@@ -220,20 +238,24 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
     : localSources;
   const subscribedCount = localSources.filter((s) => localSubs.has(s.id)).length;
 
-  // Group sources by domain, preserving canonical order
-  const domainGroups = DOMAIN_ORDER.reduce<Record<string, Source[]>>((acc, domain) => {
-    const inDomain = viewSources.filter((s) => s.domain === domain);
-    if (inDomain.length > 0) acc[domain] = inDomain;
-    return acc;
-  }, {});
-  const totalDomains = new Set(localSources.map((s) => s.domain)).size;
+  const groupList = listGroups(grouping);
+  const bucket = (list: Source[]) => groupItems(grouping, list, (s) => ({ sourceId: s.id, domain: s.domain }));
 
-  const activeDomains = DOMAIN_ORDER.filter((d) => domainGroups[d]);
+  const viewGroups = bucket(viewSources);
+  // In the All view, empty custom groups still get a tab so they can be found
+  const tabs = view === "all"
+    ? groupList.flatMap((group) => {
+        const items = viewGroups.find((g) => g.group.key === group.key)?.items ?? [];
+        return items.length > 0 || group.custom ? [{ group, items }] : [];
+      })
+    : viewGroups;
+  const groupCounts = Object.fromEntries(bucket(localSources).map((g) => [g.group.key, g.items.length]));
+  const totalGroups = Object.keys(groupCounts).length;
 
   const [selectedDomain, setSelectedDomain] = useState("");
 
-  // Fall back to the first tab when the chosen one is empty (view switch, reclassify)
-  const currentDomain = activeDomains.includes(selectedDomain) ? selectedDomain : (activeDomains[0] ?? "");
+  // Fall back to the first tab when the chosen one is gone (view switch, reclassify, delete)
+  const current = tabs.find((t) => t.group.key === selectedDomain) ?? tabs[0];
 
   // Catalog-wide search — matches across all domains, not just the active tab
   const [catalogQuery, setCatalogQuery] = useState("");
@@ -244,12 +266,20 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
     ? viewSources.filter((s) => s.name.toLowerCase().includes(trimmedQuery))
     : [];
 
-  const searchDomainGroups = DOMAIN_ORDER.reduce<Record<string, Source[]>>((acc, domain) => {
-    const inDomain = catalogResults.filter((s) => s.domain === domain);
-    if (inDomain.length > 0) acc[domain] = inDomain;
-    return acc;
-  }, {});
-  const searchActiveDomains = DOMAIN_ORDER.filter((d) => searchDomainGroups[d]);
+  const searchGroups = bucket(catalogResults);
+
+  const sectionProps = {
+    subscribedIds: localSubs,
+    actionId,
+    isAdmin,
+    groupOptions: canGroup ? groupList : [],
+    onSubscribe: handleSubscribe,
+    onToggle: handleToggle,
+    onDelete: handleDelete,
+    onClassify: handleClassify,
+    onAssign: handleAssign,
+    groupKeyOf: (s: Source) => groupKeyFor(grouping, s.id, s.domain),
+  };
 
   return (
     <>
@@ -260,7 +290,7 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
           <p className="text-sm mt-1" style={{ color: "var(--txt-3)" }}>
             {localSources.length} podcast{localSources.length !== 1 ? "s" : ""}
             {" across "}
-            {totalDomains} domain{totalDomains !== 1 ? "s" : ""}
+            {totalGroups} group{totalGroups !== 1 ? "s" : ""}
             {isPending && <span className="ml-2" style={{ color: "var(--txt-4)" }}>refreshing…</span>}
           </p>
         </div>
@@ -364,10 +394,10 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
             <>
               <p className="text-xs mb-4" style={{ color: "var(--txt-4)" }}>
                 {catalogResults.length} result{catalogResults.length !== 1 ? "s" : ""} for &quot;{catalogQuery.trim()}&quot;
-                {searchActiveDomains.length > 0 &&
-                  ` across ${searchActiveDomains.length} domain${searchActiveDomains.length !== 1 ? "s" : ""}`}
+                {searchGroups.length > 0 &&
+                  ` across ${searchGroups.length} group${searchGroups.length !== 1 ? "s" : ""}`}
               </p>
-              {searchActiveDomains.length === 0 ? (
+              {searchGroups.length === 0 ? (
                 <div className="flex flex-col items-center py-16 text-center">
                   <span className="text-4xl mb-3">🔍</span>
                   <p className="text-sm" style={{ color: "var(--txt-3)" }}>
@@ -376,19 +406,8 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
                 </div>
               ) : (
                 <div className="space-y-8">
-                  {searchActiveDomains.map((domain) => (
-                    <DomainSection
-                      key={domain}
-                      domain={domain}
-                      sources={searchDomainGroups[domain]}
-                      subscribedIds={localSubs}
-                      actionId={actionId}
-                      isAdmin={isAdmin}
-                      onSubscribe={handleSubscribe}
-                      onToggle={handleToggle}
-                      onDelete={handleDelete}
-                      onClassify={handleClassify}
-                    />
+                  {searchGroups.map(({ group, items }) => (
+                    <DomainSection key={group.key} group={group} sources={items} {...sectionProps} />
                   ))}
                 </div>
               )}
@@ -410,49 +429,50 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
             </div>
           ) : (
             <>
-              {/* Domain tabs */}
+              {/* Group tabs */}
               <div className="flex gap-2 mb-6 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0 no-scrollbar">
-                {activeDomains.map((domain) => {
-                  const dk = DOMAIN_KEY[domain] ?? "oth";
-                  const active = domain === currentDomain;
+                {tabs.map(({ group, items }) => {
+                  const active = group.key === current?.group.key;
                   return (
                     <button
-                      key={domain}
-                      onClick={() => setSelectedDomain(domain)}
+                      key={group.key}
+                      onClick={() => setSelectedDomain(group.key)}
                       className={`flex items-center gap-2 px-3.5 py-2 sm:py-1.5 rounded-full text-xs font-medium border transition-colors flex-shrink-0 whitespace-nowrap ${
                         active ? "shadow-sm" : "hover:opacity-70"
                       }`}
                       aria-pressed={active}
                       style={active
-                        ? { background: `var(--d-${dk}-bg)`, borderColor: `var(--d-${dk}-bdr)`, color: `var(--d-${dk}-txt)` }
+                        ? { background: `var(--d-${group.color}-bg)`, borderColor: `var(--d-${group.color}-bdr)`, color: `var(--d-${group.color}-txt)` }
                         : { background: "var(--bg-surface)", borderColor: "var(--bdr)", color: "var(--txt-2)" }
                       }
                     >
-                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: `var(--d-${dk}-dot)` }} />
-                      {domain}
-                      <span className="tabular-nums opacity-60">{domainGroups[domain].length}</span>
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: `var(--d-${group.color}-dot)` }} />
+                      {group.name}
+                      <span className="tabular-nums opacity-60">{items.length}</span>
                     </button>
                   );
                 })}
+                {canGroup && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGroups(true)}
+                    className="flex items-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-full text-xs font-medium border border-dashed flex-shrink-0 whitespace-nowrap hover:opacity-70"
+                    style={{ borderColor: "var(--bdr-hov)", color: "var(--acc-txt)" }}
+                  >
+                    <Settings2 className="w-3.5 h-3.5" /> Manage groups
+                  </button>
+                )}
               </div>
 
-              {/* Active domain cards */}
-              {currentDomain && domainGroups[currentDomain] && (
-                <DomainSection
-                  domain={currentDomain}
-                  sources={domainGroups[currentDomain]}
-                  subscribedIds={localSubs}
-                  actionId={actionId}
-                  isAdmin={isAdmin}
-                  onSubscribe={handleSubscribe}
-                  onToggle={handleToggle}
-                  onDelete={handleDelete}
-                  onClassify={handleClassify}
-                />
-              )}
+              {/* Active group cards */}
+              {current && <DomainSection group={current.group} sources={current.items} {...sectionProps} />}
             </>
           )}
         </>
+      )}
+
+      {showGroups && (
+        <GroupManager grouping={grouping} counts={groupCounts} onChange={setGrouping} onClose={() => setShowGroups(false)} />
       )}
 
       {/* Add podcast dialog */}
@@ -616,15 +636,15 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
 // ── Domain section ──────────────────────────────────────────────────────────
 
 function DomainSection({
-  domain, sources, subscribedIds, actionId, isAdmin,
-  onSubscribe, onToggle, onDelete, onClassify,
+  group, sources, subscribedIds, actionId, isAdmin, groupOptions, groupKeyOf,
+  onSubscribe, onToggle, onDelete, onClassify, onAssign,
 }: {
-  domain: string; sources: Source[]; subscribedIds: Set<string>;
+  group: GroupDef; sources: Source[]; subscribedIds: Set<string>;
   actionId: string | null; isAdmin: boolean;
+  groupOptions: GroupDef[]; groupKeyOf: (s: Source) => string;
   onSubscribe: (s: Source) => void; onToggle: (s: Source) => void; onDelete: (s: Source) => void;
-  onClassify: (s: Source, domain: string) => void;
+  onClassify: (s: Source, domain: string) => void; onAssign: (s: Source, groupKey: string) => void;
 }) {
-  const dk = DOMAIN_KEY[domain] ?? "oth";
   // Subscribed sources float to the top within each domain
   const sorted = [...sources].sort((a, b) => {
     const aS = subscribedIds.has(a.id) ? 0 : 1;
@@ -638,13 +658,13 @@ function DomainSection({
       <div className="flex items-center gap-3 mb-3">
         <span
           className="w-2 h-2 rounded-full flex-shrink-0"
-          style={{ background: `var(--d-${dk}-dot)` }}
+          style={{ background: `var(--d-${group.color}-dot)` }}
         />
         <h2
           className="text-xs font-bold uppercase tracking-widest flex-shrink-0"
           style={{ color: "var(--txt-1)" }}
         >
-          {domain}
+          {group.name}
         </h2>
         <div className="flex-1 h-px" style={{ background: "var(--bdr)" }} />
         <span className="text-xs flex-shrink-0" style={{ color: "var(--txt-4)" }}>
@@ -654,6 +674,11 @@ function DomainSection({
         </span>
       </div>
 
+      {sources.length === 0 && (
+        <p className="text-sm py-8 text-center" style={{ color: "var(--txt-3)" }}>
+          No podcasts here yet. Use the Group menu on any card to move one in.
+        </p>
+      )}
       <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {sorted.map((s) => (
           <SourceCard
@@ -662,6 +687,10 @@ function DomainSection({
             subscribed={subscribedIds.has(s.id)}
             isAdmin={isAdmin}
             busy={actionId === s.id}
+            color={group.color}
+            groupKey={groupKeyOf(s)}
+            groupOptions={groupOptions}
+            onAssign={(key) => onAssign(s, key)}
             onSubscribe={() => onSubscribe(s)}
             onToggle={() => onToggle(s)}
             onDelete={() => onDelete(s)}
@@ -676,15 +705,15 @@ function DomainSection({
 // ── Source card ─────────────────────────────────────────────────────────────
 
 function SourceCard({
-  source, subscribed, busy, isAdmin,
+  source, subscribed, busy, isAdmin, color, groupKey, groupOptions, onAssign,
   onSubscribe, onToggle, onDelete, onClassify,
 }: {
   source: Source; subscribed: boolean; busy: boolean;
-  isAdmin: boolean;
+  isAdmin: boolean; color: string; groupKey: string; groupOptions: GroupDef[];
+  onAssign: (groupKey: string) => void;
   onSubscribe: () => void; onToggle: () => void; onDelete: () => void;
   onClassify: (domain: string) => void;
 }) {
-  const dk = DOMAIN_KEY[source.domain] ?? "oth";
   const isYT = source.source_type === "youtube";
   const links = source.platform_links ?? {};
 
@@ -708,7 +737,7 @@ function SourceCard({
         <div
           aria-hidden="true"
           className="w-12 h-12 rounded-xl border flex items-center justify-center flex-shrink-0 text-base font-bold"
-          style={{ background: `var(--d-${dk}-bg)`, borderColor: `var(--d-${dk}-bdr)`, color: `var(--d-${dk}-txt)` }}
+          style={{ background: `var(--d-${color}-bg)`, borderColor: `var(--d-${color}-bdr)`, color: `var(--d-${color}-txt)` }}
         >
           {monogram(source.name)}
         </div>
@@ -731,6 +760,20 @@ function SourceCard({
             </span>
             <PlatformLinksMini links={links} />
           </div>
+          {groupOptions.length > 0 && (
+            <label className="flex items-center gap-1.5 mt-2 text-xs" style={{ color: "var(--txt-4)" }}>
+              Group
+              <select
+                value={groupKey}
+                onChange={(e) => onAssign(e.target.value)}
+                aria-label={`Group for ${source.name}`}
+                className="min-w-0 max-w-full truncate rounded-md px-1.5 py-1 cursor-pointer"
+                style={{ background: "var(--bg-elevated)", border: "1px solid var(--bdr)", color: "var(--txt-2)" }}
+              >
+                {groupOptions.map((g) => <option key={g.key} value={g.key}>{g.name}</option>)}
+              </select>
+            </label>
+          )}
         </div>
       </div>
 
@@ -763,7 +806,7 @@ function SourceCard({
                 off
               </span>
             )}
-            <div className="relative flex-1 min-w-0 max-w-[8rem]" title="Reclassify domain">
+            <div className="relative flex-1 min-w-0 max-w-[8rem]" title="Default group for everyone (admin)">
               <Tag className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 pointer-events-none" style={{ color: "var(--txt-4)" }} />
               <select
                 value={source.domain}

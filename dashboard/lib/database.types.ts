@@ -458,6 +458,18 @@ export interface Database {
         Update: never;
         Relationships: [];
       };
+      user_groups: {
+        Row: { id: string; user_id: string; name: string; color: string; base_domain: string | null; created_at: string };
+        Insert: { id?: string; user_id: string; name: string; color: string; base_domain?: string | null; created_at?: string };
+        Update: { name?: string; color?: string };
+        Relationships: [];
+      };
+      user_source_groups: {
+        Row: { user_id: string; source_id: string; group_id: string | null; domain: string | null };
+        Insert: { user_id: string; source_id: string; group_id?: string | null; domain?: string | null };
+        Update: { group_id?: string | null; domain?: string | null };
+        Relationships: [];
+      };
       dictionary_entries: {
         Row: {
           id: number;
