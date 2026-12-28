@@ -63,7 +63,7 @@ sequenceDiagram
                 else no captions
                     PY->>RSS: download_audio()
                     PY->>W: transcribe(audio, domain=source.domain)
-                    Note right of W: domain-aware initial_prompt (8 domains)<br/>+ post-processing corrections for known mishearings
+                    Note right of W: domain-aware initial_prompt (10 domains)<br/>+ post-processing corrections for known mishearings
                     W-->>PY: corrected transcript text
                 end
             end
