@@ -18,6 +18,8 @@ DOMAINS = [
     "Finance & Investing",
     "Leadership & Productivity",
     "Society & Culture",
+    "Gaming",
+    "Weather",
     "General",
     "Other",
 ]

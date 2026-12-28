@@ -146,6 +146,8 @@ def _render_html(date: str, insights_by_domain: dict[str, list[Insight]]) -> str
         "Finance & Investing": "#f59e0b",
         "Leadership & Productivity": "#8b5cf6",
         "Society & Culture": "#ef4444",
+        "Gaming": "#d946ef",
+        "Weather": "#0ea5e9",
         "Other": "#6b7280",
     }
 
@@ -307,6 +309,8 @@ def _render_weekly_html(week_of: str, insights: list[Insight], sources: list[dic
         "Finance & Investing": "#f59e0b",
         "Leadership & Productivity": "#8b5cf6",
         "Society & Culture": "#ef4444",
+        "Gaming": "#d946ef",
+        "Weather": "#0ea5e9",
         "General": "#6b7280",
         "Other": "#6b7280",
     }

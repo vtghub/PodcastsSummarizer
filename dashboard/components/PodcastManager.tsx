@@ -4,11 +4,11 @@ import { useState, useTransition, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   Rss, Video, Plus, Trash2, PowerOff, Power, X, Loader2,
-  Lock, Bell, BellOff, Search, Tag,
+  Lock, Search, Tag, Check,
 } from "lucide-react";
 import type { Source, PlatformLinks } from "@/lib/db";
 import type { PodcastSearchResult } from "@/app/api/podcasts/search/route";
-import { getDomainColor, DOMAINS as DOMAIN_ORDER } from "@/lib/domain-colors";
+import { DOMAINS as DOMAIN_ORDER } from "@/lib/domain-colors";
 
 
 const DOMAIN_KEY: Record<string, string> = {
@@ -18,6 +18,9 @@ const DOMAIN_KEY: Record<string, string> = {
   "Finance & Investing":       "fin",
   "Leadership & Productivity": "lead",
   "Society & Culture":         "soc",
+  "Gaming": "game",
+  "Weather": "wx",
+  "General":                   "gen",
   "Other":                     "oth",
 };
 
@@ -116,16 +119,16 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
       return next;
     });
     try {
-      if (isSubscribed) {
-        await fetch(`/api/subscriptions/${source.id}`, { method: "DELETE" });
-      } else {
-        await fetch("/api/subscriptions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sourceId: source.id }),
-        });
-      }
+      const res = isSubscribed
+        ? await fetch(`/api/subscriptions/${source.id}`, { method: "DELETE" })
+        : await fetch("/api/subscriptions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sourceId: source.id }),
+          });
+      if (!res.ok) throw new Error("subscription update failed");
     } catch {
+      showToast("Couldn't update your subscription. Please try again.");
       setLocalSubs((prev) => {
         const next = new Set(prev);
         isSubscribed ? next.add(source.id) : next.delete(source.id);
@@ -211,23 +214,26 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
     }
   }
 
+  const [view, setView] = useState<"all" | "subscribed">("all");
+  const viewSources = view === "subscribed"
+    ? localSources.filter((s) => localSubs.has(s.id))
+    : localSources;
+  const subscribedCount = localSources.filter((s) => localSubs.has(s.id)).length;
+
   // Group sources by domain, preserving canonical order
   const domainGroups = DOMAIN_ORDER.reduce<Record<string, Source[]>>((acc, domain) => {
-    const inDomain = localSources.filter((s) => s.domain === domain);
+    const inDomain = viewSources.filter((s) => s.domain === domain);
     if (inDomain.length > 0) acc[domain] = inDomain;
     return acc;
   }, {});
+  const totalDomains = new Set(localSources.map((s) => s.domain)).size;
 
   const activeDomains = DOMAIN_ORDER.filter((d) => domainGroups[d]);
 
-  const [selectedDomain, setSelectedDomain] = useState<string>(() => activeDomains[0] ?? "");
+  const [selectedDomain, setSelectedDomain] = useState("");
 
-  // Keep selectedDomain valid when a reclassify empties the current tab
-  useEffect(() => {
-    if (selectedDomain && !activeDomains.includes(selectedDomain)) {
-      setSelectedDomain(activeDomains[0] ?? "");
-    }
-  }, [activeDomains, selectedDomain]);
+  // Fall back to the first tab when the chosen one is empty (view switch, reclassify)
+  const currentDomain = activeDomains.includes(selectedDomain) ? selectedDomain : (activeDomains[0] ?? "");
 
   // Catalog-wide search — matches across all domains, not just the active tab
   const [catalogQuery, setCatalogQuery] = useState("");
@@ -235,7 +241,7 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
   const isSearching = trimmedQuery.length > 0;
 
   const catalogResults = isSearching
-    ? localSources.filter((s) => s.name.toLowerCase().includes(trimmedQuery))
+    ? viewSources.filter((s) => s.name.toLowerCase().includes(trimmedQuery))
     : [];
 
   const searchDomainGroups = DOMAIN_ORDER.reduce<Record<string, Source[]>>((acc, domain) => {
@@ -248,30 +254,24 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
   return (
     <>
       {/* Header */}
-      <div className="mb-6 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold" style={{ color: "var(--txt-1)" }}>Podcast Catalog</h1>
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold" style={{ color: "var(--txt-1)" }}>My Podcasts</h1>
           <p className="text-sm mt-1" style={{ color: "var(--txt-3)" }}>
-            {sources.length} podcast{sources.length !== 1 ? "s" : ""}
+            {localSources.length} podcast{localSources.length !== 1 ? "s" : ""}
             {" across "}
-            {activeDomains.length} domain{activeDomains.length !== 1 ? "s" : ""}
-            {isAuthed && localSubs.size > 0 && (
-              <>
-                &nbsp;·&nbsp;
-                <span style={{ color: "var(--acc)" }}>{localSubs.size} subscribed</span>
-              </>
-            )}
+            {totalDomains} domain{totalDomains !== 1 ? "s" : ""}
             {isPending && <span className="ml-2" style={{ color: "var(--txt-4)" }}>refreshing…</span>}
           </p>
         </div>
         {isAuthed && (
           <button
             onClick={openAdd}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors flex-shrink-0 text-white"
+            className="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-opacity hover:opacity-90 flex-shrink-0 whitespace-nowrap text-white"
             style={{ background: "var(--acc)" }}
           >
             <Plus className="w-4 h-4" />
-            Add Podcast
+            Add<span className="hidden sm:inline -ml-1">Podcast</span>
           </button>
         )}
       </div>
@@ -305,27 +305,59 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
         </div>
       ) : (
         <>
-          {/* Catalog search — matches across all domains */}
-          <div className="relative mb-6">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none" style={{ color: "var(--txt-4)" }} />
-            <input
-              value={catalogQuery}
-              onChange={(e) => setCatalogQuery(e.target.value)}
-              placeholder="Search all podcasts…"
-              className="input"
-              style={{ paddingLeft: "2.25rem", paddingRight: catalogQuery ? "2.25rem" : undefined }}
-              autoComplete="off"
-            />
-            {catalogQuery && (
-              <button
-                type="button"
-                onClick={() => setCatalogQuery("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2"
-                style={{ color: "var(--txt-4)" }}
+          {/* Toolbar: view switch + catalog search */}
+          <div className="mb-4 flex flex-col sm:flex-row gap-3">
+            {isAuthed && (
+              <div
+                role="group"
+                aria-label="Show"
+                className="flex p-1 rounded-xl border flex-shrink-0"
+                style={{ background: "var(--bg-elevated)", borderColor: "var(--bdr)" }}
               >
-                <X className="w-4 h-4" />
-              </button>
+                {([
+                  ["all", "All", localSources.length],
+                  ["subscribed", "Subscribed", subscribedCount],
+                ] as const).map(([key, label, count]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setView(key)}
+                    aria-pressed={view === key}
+                    className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium transition-colors"
+                    style={view === key
+                      ? { background: "var(--bg-surface)", color: "var(--txt-1)", boxShadow: "var(--shadow-card)" }
+                      : { color: "var(--txt-3)" }
+                    }
+                  >
+                    {label}
+                    <span className="text-xs tabular-nums" style={{ color: view === key ? "var(--acc)" : "var(--txt-4)" }}>{count}</span>
+                  </button>
+                ))}
+              </div>
             )}
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none" style={{ color: "var(--txt-4)" }} />
+              <input
+                value={catalogQuery}
+                onChange={(e) => setCatalogQuery(e.target.value)}
+                placeholder={view === "subscribed" ? "Search your subscriptions…" : "Search all podcasts…"}
+                aria-label="Search podcasts"
+                className="input h-full"
+                style={{ paddingLeft: "2.25rem", paddingRight: catalogQuery ? "2.25rem" : undefined }}
+                autoComplete="off"
+              />
+              {catalogQuery && (
+                <button
+                  type="button"
+                  onClick={() => setCatalogQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2"
+                  style={{ color: "var(--txt-4)" }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           {isSearching ? (
@@ -351,7 +383,6 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
                       sources={searchDomainGroups[domain]}
                       subscribedIds={localSubs}
                       actionId={actionId}
-                      isAuthed={isAuthed}
                       isAdmin={isAdmin}
                       onSubscribe={handleSubscribe}
                       onToggle={handleToggle}
@@ -362,40 +393,56 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
                 </div>
               )}
             </>
+          ) : view === "subscribed" && subscribedCount === 0 ? (
+            <div className="flex flex-col items-center py-16 text-center">
+              <span className="text-4xl mb-3">🎧</span>
+              <p className="text-sm mb-4" style={{ color: "var(--txt-3)" }}>
+                You haven&apos;t subscribed to any podcasts yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => setView("all")}
+                className="px-4 py-2 rounded-full text-sm font-medium text-white"
+                style={{ background: "var(--acc)" }}
+              >
+                Browse all podcasts
+              </button>
+            </div>
           ) : (
             <>
               {/* Domain tabs */}
               <div className="flex gap-2 mb-6 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0 no-scrollbar">
                 {activeDomains.map((domain) => {
-                  const c = getDomainColor(domain);
-                  const active = domain === selectedDomain;
+                  const dk = DOMAIN_KEY[domain] ?? "oth";
+                  const active = domain === currentDomain;
                   return (
                     <button
                       key={domain}
                       onClick={() => setSelectedDomain(domain)}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-all flex-shrink-0 ${
-                        active ? `${c.bg} ${c.text} ${c.border} shadow-sm` : "opacity-50 hover:opacity-80"
+                      className={`flex items-center gap-2 px-3.5 py-2 sm:py-1.5 rounded-full text-xs font-medium border transition-colors flex-shrink-0 whitespace-nowrap ${
+                        active ? "shadow-sm" : "hover:opacity-70"
                       }`}
-                      style={active ? {} : { background: "var(--bg-elevated)", borderColor: "var(--bdr)", color: "var(--txt-3)" }}
+                      aria-pressed={active}
+                      style={active
+                        ? { background: `var(--d-${dk}-bg)`, borderColor: `var(--d-${dk}-bdr)`, color: `var(--d-${dk}-txt)` }
+                        : { background: "var(--bg-surface)", borderColor: "var(--bdr)", color: "var(--txt-2)" }
+                      }
                     >
-                      <span className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: `var(--d-${dk}-dot)` }} />
                       {domain}
-                      <span className={active ? "opacity-70" : "opacity-50"}>
-                        ({domainGroups[domain].length})
-                      </span>
+                      <span className="tabular-nums opacity-60">{domainGroups[domain].length}</span>
                     </button>
                   );
                 })}
               </div>
 
               {/* Active domain cards */}
-              {selectedDomain && domainGroups[selectedDomain] && (
+              {currentDomain && domainGroups[currentDomain] && (
                 <DomainSection
-                  domain={selectedDomain}
-                  sources={domainGroups[selectedDomain]}
+                  domain={currentDomain}
+                  sources={domainGroups[currentDomain]}
                   subscribedIds={localSubs}
                   actionId={actionId}
-                  isAuthed={isAuthed}
                   isAdmin={isAdmin}
                   onSubscribe={handleSubscribe}
                   onToggle={handleToggle}
@@ -552,7 +599,7 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
       {/* Toast notification */}
       {toast && (
         <div
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-medium shadow-lg border"
+          className="fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-medium shadow-lg border"
           style={{
             background: toast.type === "error" ? "rgba(127,29,29,0.95)" : "rgba(6,78,59,0.95)",
             borderColor: toast.type === "error" ? "rgba(185,28,28,0.6)" : "rgba(6,95,70,0.6)",
@@ -569,11 +616,11 @@ export default function PodcastManager({ sources, subscribedIds, isAuthed, isAdm
 // ── Domain section ──────────────────────────────────────────────────────────
 
 function DomainSection({
-  domain, sources, subscribedIds, actionId, isAuthed, isAdmin,
+  domain, sources, subscribedIds, actionId, isAdmin,
   onSubscribe, onToggle, onDelete, onClassify,
 }: {
   domain: string; sources: Source[]; subscribedIds: Set<string>;
-  actionId: string | null; isAuthed: boolean; isAdmin: boolean;
+  actionId: string | null; isAdmin: boolean;
   onSubscribe: (s: Source) => void; onToggle: (s: Source) => void; onDelete: (s: Source) => void;
   onClassify: (s: Source, domain: string) => void;
 }) {
@@ -588,7 +635,7 @@ function DomainSection({
   return (
     <section>
       {/* Domain header */}
-      <div className="flex items-center gap-3 mb-5">
+      <div className="flex items-center gap-3 mb-3">
         <span
           className="w-2 h-2 rounded-full flex-shrink-0"
           style={{ background: `var(--d-${dk}-dot)` }}
@@ -601,17 +648,18 @@ function DomainSection({
         </h2>
         <div className="flex-1 h-px" style={{ background: "var(--bdr)" }} />
         <span className="text-xs flex-shrink-0" style={{ color: "var(--txt-4)" }}>
-          {sources.length} podcast{sources.length !== 1 ? "s" : ""}
+          {sources.filter((s) => subscribedIds.has(s.id)).length > 0
+            ? `${sources.filter((s) => subscribedIds.has(s.id)).length} of ${sources.length} subscribed`
+            : `${sources.length} podcast${sources.length !== 1 ? "s" : ""}`}
         </span>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {sorted.map((s) => (
           <SourceCard
             key={s.id}
             source={s}
             subscribed={subscribedIds.has(s.id)}
-            isAuthed={isAuthed}
             isAdmin={isAdmin}
             busy={actionId === s.id}
             onSubscribe={() => onSubscribe(s)}
@@ -628,125 +676,139 @@ function DomainSection({
 // ── Source card ─────────────────────────────────────────────────────────────
 
 function SourceCard({
-  source, subscribed, busy, isAuthed, isAdmin,
+  source, subscribed, busy, isAdmin,
   onSubscribe, onToggle, onDelete, onClassify,
 }: {
   source: Source; subscribed: boolean; busy: boolean;
-  isAuthed: boolean; isAdmin: boolean;
+  isAdmin: boolean;
   onSubscribe: () => void; onToggle: () => void; onDelete: () => void;
   onClassify: (domain: string) => void;
 }) {
   const dk = DOMAIN_KEY[source.domain] ?? "oth";
   const isYT = source.source_type === "youtube";
   const links = source.platform_links ?? {};
-  const hasLinks = Object.values(links).some(Boolean);
 
   return (
     <div
-      className="card-lift rounded-2xl flex flex-col relative overflow-hidden"
+      className="card-lift rounded-2xl border flex flex-col relative overflow-hidden"
       style={{
         background: "var(--bg-surface)",
-        border: subscribed ? "1.5px solid var(--acc)" : "1.5px solid transparent",
-        boxShadow: subscribed ? "var(--shadow-card), 0 0 0 2px var(--acc-ring)" : "var(--shadow-card)",
+        borderColor: subscribed ? "var(--acc)" : "var(--bdr)",
+        boxShadow: "var(--shadow-card)",
       }}
     >
-      {/* Domain color stripe */}
-      <div className="h-1.5 w-full flex-shrink-0" style={{ background: `var(--d-${dk}-bdr)` }} />
+      {busy && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center" style={{ background: "var(--bg-quote)", opacity: 0.8 }}>
+          <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--txt-3)" }} />
+        </div>
+      )}
 
-      <div className="p-4 flex flex-col gap-3 flex-1">
-        {busy && (
-          <div className="absolute inset-0 rounded-2xl flex items-center justify-center" style={{ background: "var(--bg-quote)" }}>
-            <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--txt-3)" }} />
-          </div>
-        )}
+      <div className="p-4 flex items-start gap-3 flex-1">
+        {/* Monogram tile, tinted by domain */}
+        <div
+          aria-hidden="true"
+          className="w-12 h-12 rounded-xl border flex items-center justify-center flex-shrink-0 text-base font-bold"
+          style={{ background: `var(--d-${dk}-bg)`, borderColor: `var(--d-${dk}-bdr)`, color: `var(--d-${dk}-txt)` }}
+        >
+          {monogram(source.name)}
+        </div>
 
-        {/* Name + source type */}
-        <div className="flex items-start gap-2 min-w-0">
-          <span className="flex-shrink-0 mt-0.5">
-            {isYT
-              ? <Video className="w-4 h-4 text-red-400" />
-              : <Rss   className="w-4 h-4 text-orange-400" />
-            }
-          </span>
-          <span
-            className="font-semibold text-base leading-snug flex-1"
+        <div className="min-w-0 flex-1">
+          <h3
+            className="font-semibold text-sm leading-snug line-clamp-2"
             style={{ color: "var(--txt-1)" }}
-            title={source.url}
+            title={source.name}
           >
             {source.name}
-          </span>
-          {!source.enabled && isAdmin && (
-            <span
-              className="flex-shrink-0 text-xs px-1.5 py-0.5 rounded-md border mt-0.5"
-              style={{ color: "var(--txt-4)", borderColor: "var(--bdr)", fontSize: "0.65rem", background: "var(--bg-elevated)" }}
-            >
-              off
+          </h3>
+          <div className="flex items-center gap-3 mt-1.5">
+            <span className="flex items-center gap-1 text-xs" style={{ color: "var(--txt-4)" }} title={source.url}>
+              {isYT
+                ? <Video className="w-3.5 h-3.5 text-red-400" />
+                : <Rss   className="w-3.5 h-3.5 text-orange-400" />
+              }
+              {isYT ? "YouTube" : "RSS"}
             </span>
-          )}
+            <PlatformLinksMini links={links} />
+          </div>
         </div>
+      </div>
 
-        {/* Platform links */}
-        {hasLinks && <PlatformLinksMini links={links} />}
+      {/* Footer */}
+      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-t" style={{ borderColor: "var(--bdr)", background: "var(--bg-elevated)" }}>
+        <button
+          onClick={onSubscribe}
+          aria-pressed={subscribed}
+          title={subscribed ? "Unsubscribe" : "Subscribe"}
+          className="group flex items-center justify-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-full transition-opacity hover:opacity-80 border min-w-[7.25rem] flex-shrink-0"
+          style={subscribed
+            ? { background: "var(--acc-bg)", borderColor: "transparent", color: "var(--acc-txt)" }
+            : { background: "var(--bg-surface)", borderColor: "var(--acc)", color: "var(--acc-txt)" }
+          }
+        >
+          {subscribed ? (
+            <>
+              <span className="flex items-center gap-1.5 group-hover:hidden"><Check className="w-3.5 h-3.5" /> Subscribed</span>
+              <span className="hidden group-hover:flex items-center gap-1.5"><X className="w-3.5 h-3.5" /> Unsubscribe</span>
+            </>
+          ) : (
+            <><Plus className="w-3.5 h-3.5" /> Subscribe</>
+          )}
+        </button>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between mt-auto pt-2 border-t" style={{ borderColor: "var(--bdr)" }}>
-          <button
-            onClick={onSubscribe}
-            className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full transition-colors border"
-            style={subscribed
-              ? { background: "var(--acc-bg)", borderColor: "var(--acc)", color: "var(--acc-txt)" }
-              : { background: "transparent", borderColor: "var(--bdr)", color: "var(--txt-3)" }
-            }
-          >
-            {subscribed
-              ? <><BellOff className="w-3 h-3" /> Subscribed</>
-              : <><Bell    className="w-3 h-3" /> Subscribe</>
-            }
-          </button>
-
-          {isAdmin && (
-            <div className="flex items-center gap-1">
-              <div className="relative" title="Reclassify domain">
-                <Tag className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 pointer-events-none" style={{ color: "var(--txt-4)" }} />
-                <select
-                  value={source.domain}
-                  onChange={(e) => onClassify(e.target.value)}
-                  className="appearance-none pl-5 pr-1 py-1 rounded-md text-xs transition-colors cursor-pointer"
-                  style={{
-                    background: "transparent",
-                    border: "1px solid var(--bdr)",
-                    color: "var(--txt-4)",
-                    maxWidth: "7rem",
-                  }}
-                >
-                  {DOMAIN_ORDER.map((d) => <option key={d} value={d}>{d}</option>)}
-                </select>
-              </div>
-              <button
-                onClick={onToggle}
-                title={source.enabled ? "Disable in pipeline" : "Enable in pipeline"}
-                className="p-1.5 rounded-md transition-colors hover:opacity-70"
-                style={{ color: "var(--txt-4)" }}
+        {isAdmin && (
+          <div className="flex flex-1 items-center justify-end gap-1 min-w-0">
+            {!source.enabled && (
+              <span className="text-[0.65rem] px-1.5 py-0.5 rounded-md border flex-shrink-0" style={{ color: "var(--txt-4)", borderColor: "var(--bdr)" }}>
+                off
+              </span>
+            )}
+            <div className="relative flex-1 min-w-0 max-w-[8rem]" title="Reclassify domain">
+              <Tag className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 pointer-events-none" style={{ color: "var(--txt-4)" }} />
+              <select
+                value={source.domain}
+                onChange={(e) => onClassify(e.target.value)}
+                aria-label={`Domain for ${source.name}`}
+                className="appearance-none pl-5 pr-1 py-1 rounded-md text-xs cursor-pointer w-full truncate"
+                style={{
+                  background: "var(--bg-surface)",
+                  border: "1px solid var(--bdr)",
+                  color: "var(--txt-3)",
+                }}
               >
-                {source.enabled
-                  ? <PowerOff className="w-3.5 h-3.5" />
-                  : <Power    className="w-3.5 h-3.5" style={{ color: "#34D399" }} />
-                }
-              </button>
-              <button
-                onClick={onDelete}
-                title="Remove from catalog"
-                className="p-1.5 rounded-md transition-colors hover:opacity-70"
-                style={{ color: "var(--txt-4)" }}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+                {DOMAIN_ORDER.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
             </div>
-          )}
-        </div>
+            <button
+              onClick={onToggle}
+              title={source.enabled ? "Disable in pipeline" : "Enable in pipeline"}
+              className="p-1.5 flex-shrink-0 rounded-md transition-opacity hover:opacity-70"
+              style={{ color: "var(--txt-4)" }}
+            >
+              {source.enabled
+                ? <PowerOff className="w-3.5 h-3.5" />
+                : <Power    className="w-3.5 h-3.5" style={{ color: "#34D399" }} />
+              }
+            </button>
+            <button
+              onClick={onDelete}
+              title="Remove from catalog"
+              className="p-1.5 flex-shrink-0 rounded-md transition-opacity hover:opacity-70"
+              style={{ color: "var(--txt-4)" }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+/** Up to two initials, ignoring a leading "The". */
+function monogram(name: string): string {
+  const words = name.replace(/^the\s+/i, "").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.slice(0, 2).map((w) => w.match(/[\p{L}\p{N}]/u)![0].toUpperCase()).join("") || "🎙";
 }
 
 // ── Platform links mini-row ─────────────────────────────────────────────────
