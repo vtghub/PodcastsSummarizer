@@ -467,7 +467,7 @@ sequenceDiagram
     participant API as /api/sources/[id]
     participant DB as Supabase
 
-    B->>PM: change domain select for a source card
+    B->>PM: pick a default group from the tag icon on a source card
     PM->>PM: optimistic update — move card to new domain tab immediately
     PM->>API: PATCH /api/sources/:id { domain: "new domain" }
     API->>DB: isAdmin() → user_profiles.is_admin
