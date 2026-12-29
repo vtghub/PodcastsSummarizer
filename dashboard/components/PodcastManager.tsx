@@ -806,20 +806,22 @@ function SourceCard({
                 off
               </span>
             )}
-            <div className="relative flex-1 min-w-0 max-w-[8rem]" title="Default group for everyone (admin)">
-              <Tag className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 pointer-events-none" style={{ color: "var(--txt-4)" }} />
+            {/* Icon only, so the card names a group once. The invisible select on top supplies the menu. */}
+            <div
+              className="relative p-1.5 flex-shrink-0 rounded-md hover:opacity-70 focus-within:ring-2 focus-within:ring-[var(--acc)]"
+              style={{ color: "var(--txt-4)" }}
+            >
+              <Tag aria-hidden="true" className="w-3.5 h-3.5" />
               <select
                 value={source.domain}
                 onChange={(e) => onClassify(e.target.value)}
-                aria-label={`Domain for ${source.name}`}
-                className="appearance-none pl-5 pr-1 py-1 rounded-md text-xs cursor-pointer w-full truncate"
-                style={{
-                  background: "var(--bg-surface)",
-                  border: "1px solid var(--bdr)",
-                  color: "var(--txt-3)",
-                }}
+                aria-label={`Default group for everyone: ${source.name}`}
+                title={`Default group for everyone: ${source.domain}`}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               >
-                {DOMAIN_ORDER.map((d) => <option key={d} value={d}>{d}</option>)}
+                <optgroup label="Default group for everyone" style={{ background: "var(--bg-surface)", color: "var(--txt-1)" }}>
+                  {DOMAIN_ORDER.map((d) => <option key={d} value={d}>{d}</option>)}
+                </optgroup>
               </select>
             </div>
             <button
