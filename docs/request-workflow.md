@@ -904,11 +904,11 @@ sequenceDiagram
     participant API as /api/insights/[id]/engagement/unread
     participant DB as Supabase
 
-    Note over CARD: Card is dimmed (opacity 55%) — is_read=true, user is signed in
+    Note over CARD: is_read=true, user is signed in (card is not dimmed)
     Note over CARD: EyeOff icon visible in engagement bar
 
     B->>CARD: click EyeOff (Mark as unread)
-    CARD->>CARD: optimistic update — setIsRead(false), views -= 1, card back to full opacity
+    CARD->>CARD: optimistic update — setIsRead(false), views -= 1
     CARD->>API: DELETE /api/insights/[id]/engagement/unread (JWT cookie)
     API->>DB: getUserId() from cookie
     alt not signed in
@@ -919,7 +919,7 @@ sequenceDiagram
         alt delete succeeds
             DB-->>API: ok
             API-->>CARD: 200 { ok: true }
-            Note over CARD: EyeOff icon hidden — card stays at full opacity
+            Note over CARD: EyeOff icon hidden
         else DB error
             DB-->>API: error
             API-->>CARD: 500 { error: message }
@@ -931,7 +931,7 @@ sequenceDiagram
     CARD->>API: GET ?view=1 (on mount)
     API->>DB: INSERT insight_views (re-records the view)
     API-->>CARD: { is_read: false, views: N+1 }
-    CARD->>CARD: card dims again, EyeOff icon reappears
+    Note over CARD: EyeOff icon appears on the next load, once is_read=true
 ```
 
 ---
