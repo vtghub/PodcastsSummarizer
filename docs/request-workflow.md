@@ -29,6 +29,8 @@ sequenceDiagram
         PY->>RSS: fetch_latest_episodes(since)
         alt 429 or 503 response
             PY->>DB: update_source_backoff(source_id, backoff_until, error_count)
+        else feed missing or unreadable
+            PY->>PY: record feed error + ::warning:: annotation, skip source
         else success
             PY->>DB: reset_source_backoff(source_id)
             RSS-->>PY: new episodes
