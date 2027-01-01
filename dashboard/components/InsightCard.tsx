@@ -397,12 +397,11 @@ export default function InsightCard({ insight, colorKey, isAuthed, defaultExpand
     <>
     <article
       id={`insight-${insight.id}`}
-      className="card-lift rounded-2xl overflow-hidden border flex flex-col transition-opacity"
+      className="card-lift rounded-2xl overflow-hidden border flex flex-col"
       style={{
         background: "var(--bg-surface)",
         borderColor: "var(--bdr)",
         boxShadow: "var(--shadow-card)",
-        opacity: isRead && !expanded ? 0.55 : 1,
       }}
     >
       {/* Domain colour bar */}
@@ -540,7 +539,7 @@ export default function InsightCard({ insight, colorKey, isAuthed, defaultExpand
 
       {/* Expand / collapse */}
       <button
-        onClick={() => { setExpanded((v) => !v); setIsRead(false); }}
+        onClick={() => setExpanded((v) => !v)}
         className="w-full flex items-center justify-center gap-1.5 py-2.5 border-t text-xs font-medium transition-colors mt-auto"
         style={{ borderColor: "var(--bdr)", color: "var(--txt-4)" }}
         onMouseEnter={(e) => {
