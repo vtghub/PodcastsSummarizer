@@ -40,6 +40,16 @@ class RSSSourceProvider(SourceProvider):
         self, source: PodcastSource, since: datetime | None = None
     ) -> list[Episode]:
         feed = feedparser.parse(source.url)
+        # feedparser never raises, so a dead feed would otherwise look like a quiet one.
+        status = feed.get("status")
+        self._last_feed_status = status
+        if status in (429, 503):
+            return []  # the pipeline backs off on these
+        if status and status >= 400:
+            raise RuntimeError(f"feed returned HTTP {status}: {source.url}")
+        if feed.bozo and not feed.entries:
+            reason = feed.get("bozo_exception", "not a valid feed")
+            raise RuntimeError(f"feed could not be read ({reason}): {source.url}")
         episodes: list[Episode] = []
 
         for entry in feed.entries:

@@ -129,6 +129,8 @@ def run_pipeline(
             except Exception as e:
                 msg = f"[ERROR] Fetch failed for {src.name}: {e}"
                 print(msg)
+                # Shows on the GitHub Actions run page even when the run stays green
+                print(f"::warning title=Podcast feed failed::{' '.join(msg.split())}")
                 with errors_lock:
                     errors.append(msg)
                 with stats_lock:
